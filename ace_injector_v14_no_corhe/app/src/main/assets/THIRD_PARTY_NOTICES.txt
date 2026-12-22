@@ -1,0 +1,32 @@
+Third-party notices
+===================
+
+This build bundles third-party components. Full licence texts live in the
+LICENSES/ directory of the source tree and are linked from the in-app About
+screen ("Open source licences").
+
+- v2rayNG (2dust) — GPL-3.0
+  Copied runtime for the V2Ray / Xray tunnel type (VpnService, hev-socks5-tunnel
+  glue, core launcher, config pipeline, link parsers), pinned to official
+  release tag 2.4.4. See third_party/v2rayng/README.md for tag, commit and
+  SHA-256 of every binary taken from official GitHub releases.
+
+- AndroidLibXrayLite / libv2ray.aar (2dust) — LGPL-3.0
+  Official v26.9.30 release aar (arm64-v8a repack); Xray-core inside is
+  MPL-2.0.
+
+- hev-socks5-tunnel — MIT
+  Official binary from the v2rayNG 2.4.4 arm64 release APK.
+
+- v2ray-rules-dat (Loyalsoldier) — GPL-3.0
+  geoip.dat / geosite.dat geo data files, taken from the pinned official
+  libv2ray release aar (its gen_assets.sh downloads them from the official
+  Loyalsoldier/v2ray-rules-dat GitHub releases). SHA-256 recorded in
+  third_party/v2rayng/README.md. The files are copied from the APK assets to
+  the core's asset dir (app_assets) on first start / app update.
+
+- MMKV, Gson, OkHttp, kotlinx-coroutines, zxing — their own upstream licences
+  (Apache-2.0 / BSD), pulled from Maven Central by Gradle.
+
+- jsocks, trilead-ssh2, spongycastle — bundled legacy tunnel components,
+  their original BSD/MIT-style notices apply.

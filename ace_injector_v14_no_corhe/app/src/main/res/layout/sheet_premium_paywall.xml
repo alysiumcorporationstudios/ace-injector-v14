@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/tok_sheet"
+    android:orientation="vertical"
+    android:paddingLeft="22dp"
+    android:paddingRight="22dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="22dp">
+
+    <View
+        android:layout_width="44dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/tok_chip_disabled" />
+
+    <ImageView
+        android:id="@+id/paywall_icon"
+        android:layout_width="54dp"
+        android:layout_height="54dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_ace_premium"
+        android:padding="15dp"
+        android:src="@drawable/ic_lock"
+        android:tint="@color/tok_premium_gold"
+        android:contentDescription="@string/ace_premium_hero_title" />
+
+    <TextView
+        android:id="@+id/paywall_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:gravity="center"
+        android:textColor="?attr/textPrimary"
+        android:textSize="19sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/paywall_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center"
+        android:textColor="?attr/textSecondary"
+        android:textSize="13sp" />
+
+    <!-- Reward row (time-up flow only) -->
+    <LinearLayout
+        android:id="@+id/paywall_reward_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/tok_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/tok_chip_disabled"
+            android:padding="10dp"
+            android:src="@drawable/ic_pref_play"
+            android:tint="@color/tok_success"
+            android:contentDescription="@string/ace_watch_ad_extra" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/ace_watch_ad_extra"
+                android:textColor="?attr/textPrimary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/ace_paywall_time_body"
+                android:textColor="?attr/textSecondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Perk list (unified paywall only) -->
+    <LinearLayout
+        android:id="@+id/paywall_features"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
+
+    <!-- Free vs Premium comparison (unified paywall only) -->
+    <LinearLayout
+        android:id="@+id/paywall_compare"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/tok_card"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone" />
+
+    <!-- Polar subscribe button (unified paywall only) -->
+    <Button
+        android:id="@+id/paywall_subscribe"
+        android:layout_width="match_parent"
+        android:layout_height="50dp"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_ace_badge_gold"
+        android:text="@string/ace_subscribe_button"
+        android:textAllCaps="false"
+        android:textColor="@color/ace_on_gold"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/paywall_subscribe_note"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:text="@string/ace_polar_note"
+        android:textColor="?attr/textSecondary"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/paywall_primary"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/tok_button_bg"
+        android:text="@string/ace_go_unlimited"
+        android:textAllCaps="false"
+        android:textColor="@color/tok_button_text"
+        android:textSize="15sp" />
+
+    <Button
+        android:id="@+id/paywall_secondary"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/tok_chip_disabled"
+        android:text="@string/ace_sign_in_google"
+        android:textAllCaps="false"
+        android:textColor="?attr/textPrimary"
+        android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/paywall_dismiss"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:gravity="center"
+        android:padding="8dp"
+        android:text="@string/ace_not_now"
+        android:textColor="?attr/textSecondary"
+        android:textSize="13sp" />
+</LinearLayout>

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+    
+    <!-- Dark Color -->
+<resources>
+	<color name="card_background">#1E1E1E</color>
+<color name="dialog_background">#121212</color>
+<color name="edittext_background">#2A2A2A</color>
+<color name="text_color">#EEEEEE</color>
+<color name="colorTextHint">#9E9E9E</color>
+	
+	<color name="ic_launcher_background">#3F51B5</color>
+    <color name="primary">#BB86FC</color>
+    <color name="primaryDark">#3700B3</color>
+    <color name="accent">#03DAC5</color>
+	<color name="gray_light">#DEDEDE</color>
+	<color name="blue">#9abeba</color>
+	<color name="blue_light">#9abeba</color>
+	<color name="gray">#808080</color>
+	<color name="black_light">#333333</color>
+	<color name="white">#ffffff</color>
+	<color name="red">#FD1C0D</color>
+	<color name="yellow">#EEFD00</color>
+	<color name="green">#04D000</color>
+
+	<color name="colorPrimary">@color/blue_light</color>
+	<color name="colorPrimaryDark">@color/blue</color>
+    <color name="colorIcon">#ffffff</color>
+    <color name="colorIcon2">#000000</color>
+	<color name="colorSecondary">@color/blue</color>
+	<color name="colorAccent">@color/gray</color>
+    <color name="shadowku">#9abeba</color>
+	<color name="textColorPrimary">#B6A7A6</color>
+	<color name="textColorSecondary">#BFBCBB</color>
+	<color name="colorTextEnabled">#ffffff</color>
+	<color name="colorTextDisabled">#5B5B5B</color>
+    <color name="mdevzcolor">#303030</color>
+    <color name="RelativeBg">#424242</color>
+	<color name="colorText">@color/text_color</color>
+	<color name="colorPrimaryBackground">#000000</color>
+	<color name="colorSecondaryBackground">#333333</color>
+
+	<!-- ACE account / premium design system (night = app's dark palette) -->
+	<color name="ace_bg">#000000</color>
+	<color name="ace_card">#1E1E1E</color>
+	<color name="ace_card_soft">#2A2A2A</color>
+	<color name="ace_stroke">#333333</color>
+	<color name="ace_muted">#BFBCBB</color>
+
+	<!-- Semantic theme tokens — DARK values. Same names as values/colors.xml;
+		 both palettes come from the app's existing dark theme. -->
+	<color name="tok_bg">#000000</color>
+	<color name="tok_surface">#1E1E1E</color>
+	<color name="tok_surface_glass">#CC1E1E1E</color>
+	<color name="tok_outline">#333333</color>
+	<color name="tok_text_primary">#EEEEEE</color>
+	<color name="tok_text_secondary">#BFBCBB</color>
+	<color name="tok_on_accent">#FFFFFF</color>
+	<color name="tok_success">#3DDC84</color>
+	<color name="tok_warning">#F5B93A</color>
+	<color name="tok_danger">#FF6B6B</color>
+
+</resources>

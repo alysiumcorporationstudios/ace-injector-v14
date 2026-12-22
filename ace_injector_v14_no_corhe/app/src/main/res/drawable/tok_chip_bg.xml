@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- THE chip background: checked = accent, unchecked = surface + outline,
+     disabled = outline. Colours come from the theme (light/dark + accent
+     overlay), never from literals. Pair with AceUi.chipText(context) for the
+     text ColorStateList and chip.setActivated(...) to select. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false" android:drawable="@drawable/tok_chip_disabled" />
+    <item android:state_activated="true" android:drawable="@drawable/tok_chip_checked" />
+    <item android:drawable="@drawable/tok_chip_unchecked" />
+</selector>

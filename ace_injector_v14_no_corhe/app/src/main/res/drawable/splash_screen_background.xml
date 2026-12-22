@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same gradient as the splash layout, so the launcher never flashes a second
+     colour scheme while it hands over to the app theme. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/bg_splash_gradient" />
+</layer-list>

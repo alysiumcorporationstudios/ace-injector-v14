@@ -1,0 +1,72 @@
+<androidx.preference.PreferenceScreen
+    xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto">
+
+
+	<androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card"
+		android:title="@string/category_advanced_settings"
+        android:icon="@drawable/ic_pref_sliders">
+		
+		<androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+			android:key="modeDebug"
+			android:summary="@string/summary_mode_debug"
+			android:title="@string/title_mode_debug"
+		 android:icon="@drawable/ic_pref_terminal"/>
+
+		<androidx.preference.ListPreference
+        	android:key="numberMaxThreadSocks"
+            android:title="@string/title_number_max_threads"
+			android:summary="@string/summary_number_max_threads"
+			android:defaultValue="8th"
+        	android:entries="@array/pref_maxThreads_option_labels"
+        	android:entryValues="@array/pref_maxThreads_option_values"
+		 android:icon="@drawable/ic_pref_gauge"/>
+		
+		<androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+			android:key="tetherSubnet"
+			android:summary="@string/summary_tethering_subnet"
+			android:title="@string/title_tethering_subnet"
+		 android:icon="@drawable/ic_pref_share"/>
+		
+		<androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+			android:key="disableDelaySSH"
+			android:title="@string/title_disable_delay_ssh"
+			android:summary="@string/summary_disable_delay_ssh"
+		 android:icon="@drawable/ic_pref_bolt"/>
+	
+	</androidx.preference.PreferenceCategory>
+	
+	
+	<androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card"
+		android:title="@string/category_filter_apps"
+        android:icon="@drawable/ic_pref_doc">
+	
+		<androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+			android:key="filterApps"
+			android:title="@string/title_filter_apps"
+		 android:icon="@drawable/ic_pref_shield"/>
+	
+		<androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+			android:key="filterBypassMode"
+			android:summary="@string/summary_bypass_modo"
+			android:title="@string/title_bypass_mode"
+		 android:icon="@drawable/ic_pref_share"/>
+	
+		<androidx.preference.EditTextPreference
+            android:key="filterAppsList"
+            android:title="@string/title_apps_list"
+            android:summary="@string/summary_apps_list"
+            android:dialogMessage=""
+			android:singleLine="true"
+			android:dialogLayout="@layout/pref_dialog_edittext_fix"
+		 android:icon="@drawable/ic_pref_doc"/>
+		
+	</androidx.preference.PreferenceCategory>
+	
+	
+</androidx.preference.PreferenceScreen>

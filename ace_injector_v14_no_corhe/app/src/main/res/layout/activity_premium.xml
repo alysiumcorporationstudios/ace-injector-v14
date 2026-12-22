@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/ace_bg"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="16dp" android:paddingRight="16dp" android:paddingTop="10dp" android:paddingBottom="6dp">
+
+        <ImageView
+            android:id="@+id/premium_back"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/bg_ace_chip"
+            android:padding="10dp"
+            android:src="@drawable/ic_bacl"
+            android:tint="@color/on_surface"
+            android:contentDescription="@string/ace_premium_hero_title" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:overScrollMode="never"
+        android:scrollbars="none"
+        android:verticalScrollbarPosition="right"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- Hero -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_ace_premium"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <ImageView
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    android:src="@drawable/ic_pref_star"
+                    android:tint="@color/ace_gold"
+                    android:contentDescription="@string/ace_premium_hero_title" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/ace_premium_hero_title"
+                    android:textColor="@android:color/white"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/ace_premium_hero_sub"
+                    android:textColor="@color/hex_ffe5e1f5"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/premium_state"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_ace_badge_gold"
+                    android:paddingLeft="14dp"
+                    android:paddingRight="14dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:textColor="@color/hex_ff3a2b00"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Benefits -->
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_clock" android:tint="@color/ace_gold" android:contentDescription="@string/ace_benefit_unlimited_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_unlimited_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_unlimited_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_check_circle" android:tint="@color/ace_green" android:contentDescription="@string/ace_benefit_ads_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_ads_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_ads_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_sliders" android:tint="@color/ace_accent" android:contentDescription="@string/ace_benefit_settings_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_settings_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_settings_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_chat" android:tint="@color/ace_gold" android:contentDescription="@string/ace_benefit_ai_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_ai_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_ai_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_server" android:tint="@color/ace_green" android:contentDescription="@string/ace_benefit_servers_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_servers_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_servers_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_clock" android:tint="@color/ace_accent" android:contentDescription="@string/ace_benefit_retries_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_retries_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_retries_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_star" android:tint="@color/ace_gold" android:contentDescription="@string/ace_benefit_themes_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_themes_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_themes_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout style="@style/AcePillarCompact">
+                <ImageView style="@style/AceBenefitIconCompact" android:src="@drawable/ic_pref_chat" android:tint="@color/ace_green" android:contentDescription="@string/ace_benefit_sound_title" />
+                <LinearLayout style="@style/AcePillarText">
+                    <TextView style="@style/AcePillarTitleCompact" android:text="@string/ace_benefit_sound_title" />
+                    <TextView style="@style/AcePillarBodyCompact" android:text="@string/ace_benefit_sound_body" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- How to buy -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_ace_card"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/ace_redeem_button"
+                    android:textColor="@color/on_surface"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/ace_redeem_where"
+                    android:textColor="@color/ace_muted"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/premium_whatsapp"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_ace_button"
+                    android:drawableStart="@drawable/ic_pref_chat"
+                    android:drawablePadding="12dp"
+                    android:gravity="center"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="@string/ace_contact_whatsapp"
+                    android:textAllCaps="false"
+                    android:textColor="@android:color/white"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/premium_email"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_ace_chip"
+                    android:drawableStart="@drawable/ic_email"
+                    android:drawablePadding="12dp"
+                    android:gravity="center"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="@string/ace_contact_email"
+                    android:textAllCaps="false"
+                    android:textColor="@color/on_surface"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

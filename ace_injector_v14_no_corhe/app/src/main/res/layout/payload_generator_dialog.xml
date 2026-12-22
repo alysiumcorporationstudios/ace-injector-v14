@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_height="wrap_content"
+    android:layout_width="match_parent"
+    android:background="@color/surface">
+
+    <ScrollView
+        android:layout_height="wrap_content"
+        android:layout_width="match_parent"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <!-- PRESET FOR SA NETWORKS - NEW -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ISP Preset (SA)"
+                android:textColor="@color/hex_ff039898"
+                android:textSize="13sp"
+                android:textStyle="bold"/>
+
+            <Spinner
+                android:layout_height="42dp"
+                android:layout_width="match_parent"
+                android:id="@+id/preset_spinner"
+                android:layout_marginBottom="12dp"
+                android:background="@android:drawable/btn_dropdown"/>
+
+            <!-- URL HOST -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/hex_ff039898"
+                android:text="Bug Host / SNI"
+                android:textSize="13sp"
+                android:textStyle="bold"/>
+
+            <EditText
+                android:layout_height="45dp"
+                android:layout_width="match_parent"
+                android:ems="10"
+                android:inputType="textUri"
+                android:hint="e.g. cdn.whatsapp.net"
+                android:layout_marginBottom="12dp"
+                android:id="@+id/url_host"
+                android:background="@android:drawable/edit_text"
+                android:padding="10dp"/>
+
+            <!-- METHOD ROW -->
+            <LinearLayout
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:orientation="horizontal"
+                android:weightSum="2"
+                android:layout_marginBottom="10dp">
+
+                <LinearLayout
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:orientation="vertical"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp">
+
+                    <TextView
+                        android:layout_height="wrap_content"
+                        android:layout_width="wrap_content"
+                        android:textColor="@color/hex_ff039898"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:text="Method"/>
+
+                    <Spinner
+                        android:layout_height="40dp"
+                        android:layout_width="match_parent"
+                        android:id="@+id/request_method"
+                        android:background="@android:drawable/btn_dropdown"/>
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:orientation="vertical"
+                    android:layout_weight="1"
+                    android:layout_marginStart="6dp">
+
+                    <TextView
+                        android:layout_height="wrap_content"
+                        android:layout_width="wrap_content"
+                        android:textColor="@color/hex_ff039898"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:text="HTTP Version"/>
+
+                    <Spinner
+                        android:layout_height="40dp"
+                        android:layout_width="match_parent"
+                        android:id="@+id/inject_method"
+                        android:background="@android:drawable/btn_dropdown"/>
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <!-- QUERY MODE - NOW VISIBLE -->
+            <TextView
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:text="Injection Mode"
+                android:textColor="@color/hex_ff039898"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginTop="4dp"/>
+
+            <RadioGroup
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:orientation="horizontal"
+                android:layout_marginBottom="10dp"
+                android:id="@+id/query_mode"
+                android:weightSum="3">
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:text="Normal"
+                    android:textSize="12sp"
+                    android:layout_weight="1"/>
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:text="Front Inject"
+                    android:textSize="12sp"
+                    android:layout_weight="1"/>
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:text="Back Inject"
+                    android:textSize="12sp"
+                    android:layout_weight="1"/>
+
+            </RadioGroup>
+
+            <!-- SPLIT MODE - NOW VISIBLE -->
+            <TextView
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:text="Split Mode"
+                android:textColor="@color/hex_ff039898"
+                android:textSize="13sp"
+                android:textStyle="bold"/>
+
+            <RadioGroup
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:orientation="horizontal"
+                android:id="@+id/split_group"
+                android:layout_marginBottom="12dp"
+                android:weightSum="3">
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:text="None"
+                    android:textSize="12sp"
+                    android:id="@+id/split_normal"
+                    android:layout_weight="1"/>
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:text="Delay Split"
+                    android:textSize="12sp"
+                    android:id="@+id/split_delay"
+                    android:layout_weight="1"/>
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="0dp"
+                    android:text="Instant Split"
+                    android:textSize="12sp"
+                    android:id="@+id/split_inst"
+                    android:layout_weight="1"/>
+
+                <RadioButton
+                    android:layout_height="wrap_content"
+                    android:layout_width="wrap_content"
+                    android:text="Normal"
+                    android:id="@+id/split_none"
+                    android:visibility="gone"/>
+
+            </RadioGroup>
+
+            <!-- HTTP HEADERS -->
+            <TextView
+                android:layout_height="wrap_content"
+                android:layout_width="wrap_content"
+                android:textColor="@color/hex_ff039898"
+                android:text="HTTP Headers"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="6dp"/>
+
+            <LinearLayout
+                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:orientation="horizontal"
+                android:weightSum="2"
+                android:layout_marginBottom="8dp">
+
+                <LinearLayout
+                    android:orientation="vertical"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1">
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Online-Host"
+                        android:id="@+id/online_host"
+                        android:textSize="12sp"
+                        android:checked="true"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Reverse-Proxy"
+                        android:id="@+id/reverse_proxy"
+                        android:textSize="12sp"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Dual-Connect"
+                        android:id="@+id/dual_connect"
+                        android:textSize="12sp"
+                        android:checked="true"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <!-- NEW -->
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="User-Agent Spoof"
+                        android:id="@+id/cb_user_agent"
+                        android:textSize="12sp"
+                        android:checked="true"
+                        android:textColor="@color/hex_ff039898"/>
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:orientation="vertical"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1">
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/forward_host"
+                        android:text="Forward-Host"
+                        android:textSize="12sp"
+                        android:checked="true"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Keep-Alive"
+                        android:id="@+id/keep_alive"
+                        android:textSize="12sp"
+                        android:checked="true"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Full URL Host"
+                        android:id="@+id/full_host"
+                        android:textSize="12sp"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <!-- NEW -->
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Random Case (Bypass DPI)"
+                        android:id="@+id/cb_random_case"
+                        android:textSize="11sp"
+                        android:textColor="@color/hex_ff039898"/>
+
+                    <!-- Hidden for compatibility with old Java if needed -->
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/cb_referer"
+                        android:visibility="gone"/>
+
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <Button
+                android:layout_height="48dp"
+                android:layout_width="match_parent"
+                android:text="GENERATE PAYLOAD"
+                android:id="@+id/generate_payload"
+                android:textColor="@color/white"
+                android:background="@color/colorPrimary"
+                android:textStyle="bold"
+                android:layout_marginTop="12dp"/>
+
+        </LinearLayout>
+
+    </ScrollView>
+
+</RelativeLayout>

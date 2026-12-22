@@ -1,0 +1,3 @@
+Hysteria 2 (github.com/apernet/hysteria) is released under the MIT License.
+Copyright (c) its contributors. The full licence text is at
+https://github.com/apernet/hysteria/blob/master/LICENSE

@@ -1,0 +1,454 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    >
+
+    <!-- ACE: the V2Ray runtime binaries declare higher minSdk than the app
+         (hev-socks5-tunnel AAR: 29; libv2ray.aar: 24). Both only need libc/libm
+         and the V2Ray path is additionally gated at API 24+ in code (Xray core
+         requirement), so the merger is overridden for both. -->
+    <uses-sdk tools:overrideLibrary="hev.socks5.tunnel,go.libv2ray.gojni" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- ACE: the copied v2rayNG NetworkMonitor registers a requestNetwork()
+         callback to follow the upstream network (auto-recovery on handover). -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Notifications (Android 13+ / API 33+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Scheduled connects (Premium): exact alarms on Android 12+ -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Legacy storage (Android 10 and below / API 29-) -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- All Files Access (Android 11+ / API 30+) -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <!-- Granular media permissions (Android 13+ / API 33+) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Partial media access (Android 14+ / API 34+) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
+    <application
+        android:name="com.nusantara.injector.MainApp"
+        android:allowBackup="true"
+        android:extractNativeLibs="true"
+        android:icon="@drawable/ic_nusantara"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:resizeableActivity="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name="com.nusantara.injector.LauncherActivity"
+            android:exported="true"
+            android:theme="@style/SplashScreenTheme" />
+
+        <activity-alias
+            android:name="com.nusantara.injector.IconDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_nusantara"
+            android:label="@string/app_name"
+            android:targetActivity="com.nusantara.injector.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.nusantara.injector.IconPurple"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_purple"
+            android:label="@string/app_name"
+            android:targetActivity="com.nusantara.injector.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.nusantara.injector.IconGreen"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_green"
+            android:label="@string/app_name"
+            android:targetActivity="com.nusantara.injector.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name="com.nusantara.injector.IconBlue"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_blue"
+            android:label="@string/app_name"
+            android:targetActivity="com.nusantara.injector.LauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity
+            android:name="com.nusantara.injector.account.OnboardingActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@style/AppTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aceinjector" android:host="auth" android:path="/callback" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="com.nusantara.injector.account.AccountActivity"
+            android:exported="false"
+            android:label="Account &amp; Plan"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.account.PremiumActivity"
+            android:exported="false"
+            android:label="ACE Premium"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <!-- ============ v2 feature screens ============ -->
+        <activity
+            android:name="com.nusantara.injector.ui.DataUsageActivity"
+            android:exported="false"
+            android:label="Data usage"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.MonthlyWrapActivity"
+            android:exported="false"
+            android:label="Monthly Wrap"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.NotificationsActivity"
+            android:exported="false"
+            android:label="Notifications"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.CommunityActivity"
+            android:exported="false"
+            android:label="Community"
+            android:parentActivityName="com.nusantara.injector.MainActivity"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.SplitTunnelActivity"
+            android:exported="false"
+            android:label="Split tunneling"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.DnsPresetsActivity"
+            android:exported="false"
+            android:label="DNS presets"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.ScheduleActivity"
+            android:exported="false"
+            android:label="Scheduled connects"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.DataAlertsActivity"
+            android:exported="false"
+            android:label="Data alerts"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.AppLockActivity"
+            android:exported="false"
+            android:label="App lock"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <!-- V2Ray / Xray: profile editor and list (AppTheme inherited from <application>). -->
+        <activity
+            android:name="com.nusantara.injector.ui.V2RayEditorActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.DialogWindow"
+            android:label="V2Ray config"
+            android:parentActivityName="com.nusantara.injector.TunnelActivity"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name="com.nusantara.injector.ui.V2RayProfilesActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.DialogWindow"
+            android:label="My V2Ray profiles"
+            android:parentActivityName="com.nusantara.injector.TunnelActivity" />
+
+        <receiver
+            android:name="com.nusantara.injector.util.ScheduleReceiver"
+            android:exported="false" />
+
+        <activity
+            android:name="com.nusantara.injector.errors"
+            android:exported="false" />
+
+        <activity
+            android:name="com.nusantara.injector.HostChecker"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
+            android:exported="false"
+            android:label="Host Checker"
+            android:launchMode="singleTask"
+            android:parentActivityName="com.nusantara.injector.MainActivity"
+            android:windowSoftInputMode="adjustPan" />
+
+        <activity
+            android:name="com.nusantara.injector.TunnelActivity"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.MainActivity"
+            android:exported="false"
+            android:label="@string/app_name" />
+
+        <activity
+            android:name="com.nusantara.injector.activities.ConfigGeralActivity"
+            android:exported="false"
+            android:label="@string/settings"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.activities.ConfigImportFileActivity"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:label="@string/settings_import"
+            android:parentActivityName="com.nusantara.injector.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="content" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- PayloadGenerator is a custom RelativeLayout view, NOT an activity: it must never
+             be declared here (launching it would crash with ClassCastException). -->
+
+        <activity
+            android:name="com.nusantara.injector.activities.ConfigExportFileActivity"
+            android:exported="true"
+            android:label="@string/settings_export"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.activities.AdvancedActivity"
+            android:exported="false"
+            android:label="Advanced Settings"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.activities.AboutActivity"
+            android:exported="false"
+            android:label="@string/about"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.injector.activities.AspireAiChatActivity"
+            android:exported="false"
+            android:label="ASPIRE AI"
+            android:screenOrientation="portrait" />
+
+        <activity
+            android:name="com.nusantara.mdevz.LaunchVpn"
+            android:autoRemoveFromRecents="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:taskAffinity="com.nusantara.mdevz.LaunchVPN"
+            android:theme="@style/AppThemeLogin" />
+
+        <receiver
+            android:name="com.nusantara.mdevz.MainReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nusantara.mdevz.MainReceiver.ACTION_SERVICE_STOP" />
+                <action android:name="com.nusantara.mdevz.MainReceiver.ACTION_SERVICE_RESTART" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="com.nusantara.injector.MainLogger"
+            android:exported="false"
+            android:label="Logs"
+            android:parentActivityName="com.nusantara.injector.MainActivity" />
+
+        <activity
+            android:name="com.nusantara.mdevz.util.DummyActivity"
+            android:allowTaskReparenting="true"
+            android:alwaysRetainTaskState="false"
+            android:clearTaskOnLaunch="true"
+            android:enabled="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true"
+            android:stateNotNeeded="true"
+            android:theme="@android:style/Theme.Translucent" />
+
+        <service
+            android:name="com.nusantara.mdevz.tunnel.vpn.TunnelVpnService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:label="ACE Injector Service"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+
+        <!-- ACE: services copied from v2rayNG 2.4.4 (runtime for the V2Ray
+             tunnel type). They run in the :daemon process; the core loop,
+             TUN setup and hev-socks5-tunnel glue live in the copied code. -->
+        <service
+            android:name="com.v2ray.ang.service.CoreVpnService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:ignore="VpnServicePolicy">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" />
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn" />
+        </service>
+
+        <service
+            android:name="com.v2ray.ang.service.CoreProxyOnlyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/app_name">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="proxy" />
+        </service>
+
+        <service
+            android:name="com.v2ray.ang.service.CoreRootService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/app_name">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="proxy" />
+        </service>
+
+        <service
+            android:name="com.nusantara.mdevz.MainService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:label="ACE Injector Service"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintains SSH/SSL tunnel connection for the VPN injector" />
+        </service>
+
+        <!-- FIXED: full class paths (package differs from applicationId namespace) -->
+        <service
+            android:name="com.nusantara.injector.util.UpdateCheckService"
+            android:enabled="true"
+            android:exported="false" />
+
+        <receiver
+    android:name="com.nusantara.injector.util.BootReceiver"
+    android:enabled="true"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+    </intent-filter>
+</receiver>
+
+        <meta-data
+            android:name="com.google.android.gms.version"
+            android:value="@integer/google_play_services_version" />
+
+        <activity
+            android:name="com.google.android.gms.ads.AdActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|uiMode|screenSize|smallestScreenSize"
+            android:exported="false" />
+
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-7173470973164040~1384946588" />
+
+        <meta-data
+            android:name="com.google.android.gms.ads.AD_MANAGER_APP"
+            android:value="true" />
+
+        <uses-library
+            android:name="org.apache.http.legacy"
+            android:required="false" />
+
+        <service
+            android:name="com.nusantara.injector.util.NotificationPollService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
+
+    </application>
+
+</manifest>

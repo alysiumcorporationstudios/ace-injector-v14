@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- THE button text: enabled = onAccent, disabled = textSecondary (both follow
+     the active theme; tok_on_accent flips in values-night). -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false" android:color="@color/tok_text_secondary" />
+    <item android:color="@color/tok_on_accent" />
+</selector>

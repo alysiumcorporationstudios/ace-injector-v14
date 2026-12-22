@@ -1,0 +1,6 @@
+.gradle/
+**/build/
+*.zip
+local.properties
+.idea/
+.DS_Store

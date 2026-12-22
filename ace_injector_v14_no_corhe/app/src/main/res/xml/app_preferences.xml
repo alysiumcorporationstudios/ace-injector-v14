@@ -1,0 +1,391 @@
+<androidx.preference.PreferenceScreen
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:key="screenMain"
+        android:icon="@drawable/ic_pref_doc">
+
+    <!-- ============ TUNNEL & ADVANCED ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Tunnel &amp; Advanced"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.Preference
+            android:key="screenSSHSettings"
+            android:title="@string/settings_ssh"
+            android:summary="SSH tunnel options: ping time, credentials, keep-alive"
+            android:fragment="com.nusantara.injector.preference.SettingsSSHPreference"  android:icon="@drawable/ic_pref_terminal"/>
+
+        <androidx.preference.Preference
+            android:key="screenSlowSettings"
+            android:title="DNS / SlowDNS settings"
+            android:summary="DNS resolvers, forwarding and SlowDNS tunnel options"
+            android:fragment="com.nusantara.injector.preference.SettingsDNSPreferences"  android:icon="@drawable/ic_pref_globe"/>
+
+        <androidx.preference.Preference
+            android:key="open_advanced"
+            android:title="Advanced Settings"
+            android:summary="Debug mode, app filtering, threading and other power options • Premium members only"
+            android:icon="@drawable/ic_lock"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ PLAN &amp; BILLING ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Plan &amp; billing"
+        android:icon="@drawable/ic_pref_star">
+
+        <androidx.preference.Preference
+            android:key="upgrade_premium"
+            android:title="ACE Premium"
+            android:summary="Unlimited time, zero ads, every setting unlocked"
+            android:icon="@drawable/ic_pref_star"/>
+
+        <androidx.preference.Preference
+            android:key="open_account"
+            android:title="Account &amp; Plan"
+            android:summary="Your profile, plan status and redeem codes"
+            android:icon="@drawable/ic_person"/>
+    </androidx.preference.PreferenceCategory>
+    <!-- ============ ACE FEATURES ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="@string/settings_features_category"
+        android:icon="@drawable/ic_pref_star">
+
+        <androidx.preference.Preference
+            android:key="open_usage"
+            android:title="@string/set_open_usage_title"
+            android:summary="@string/set_open_usage_summary"
+            android:icon="@drawable/ic_pref_chart"/>
+
+        <androidx.preference.Preference
+            android:key="open_notifications"
+            android:title="@string/set_open_notifications_title"
+            android:summary="@string/set_open_notifications_summary"
+            android:icon="@drawable/ic_pref_chat"/>
+
+        <androidx.preference.Preference
+            android:key="open_community"
+            android:title="@string/set_open_community_title"
+            android:summary="@string/set_open_community_summary"
+            android:icon="@drawable/ic_pref_chat"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="kill_switch"
+            android:title="@string/set_kill_switch_title"
+            android:summary="@string/set_kill_switch_summary"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_pref_shield"/>
+
+        <androidx.preference.Preference
+            android:key="open_kill_switch_info"
+            android:title="@string/ks_always_on"
+            android:summary="@string/ks_always_on_hint"
+            android:icon="@drawable/ic_pref_shield"/>
+
+        <androidx.preference.Preference
+            android:key="open_split_tunnel"
+            android:title="@string/set_split_tunnel_title"
+            android:summary="@string/set_split_tunnel_summary"
+            android:icon="@drawable/ic_pref_sliders"/>
+
+        <androidx.preference.Preference
+            android:key="open_dns_presets"
+            android:title="@string/set_dns_presets_title"
+            android:summary="@string/set_dns_presets_summary"
+            android:icon="@drawable/ic_pref_globe"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="auto_reconnect"
+            android:title="@string/set_auto_reconnect_title"
+            android:summary="@string/set_auto_reconnect_summary"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_autorenew"/>
+
+        <androidx.preference.ListPreference
+            android:key="retry_count"
+            android:title="Connection retries"
+            android:summary="Up to 10 connection retries (Free: 3), adjustable"
+            android:defaultValue="10"
+            android:entries="@array/retry_count_entries"
+            android:entryValues="@array/retry_count_values"
+            android:icon="@drawable/ic_autorenew" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="auto_connect_launch"
+            android:title="@string/set_auto_connect_title"
+            android:summary="@string/set_auto_connect_summary"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_pref_play"/>
+
+        <androidx.preference.Preference
+            android:key="open_schedules"
+            android:title="@string/set_schedules_title"
+            android:summary="@string/set_schedules_summary"
+            android:icon="@drawable/ic_pref_clock"/>
+
+        <androidx.preference.Preference
+            android:key="open_data_alerts"
+            android:title="@string/set_data_alerts_title"
+            android:summary="@string/set_data_alerts_summary"
+            android:icon="@drawable/ic_pref_gauge"/>
+
+        <androidx.preference.Preference
+            android:key="open_app_lock"
+            android:title="@string/set_app_lock_title"
+            android:summary="@string/set_app_lock_summary"
+            android:icon="@drawable/ic_fingerprint"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="hide_recents"
+            android:title="@string/set_hide_recents_title"
+            android:summary="@string/set_hide_recents_summary"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_pref_eye"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="network_auto_pick"
+            android:title="@string/set_auto_pick_title"
+            android:summary="@string/set_auto_pick_summary"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_pref_network"/>
+
+        <androidx.preference.Preference
+            android:key="cloud_sync"
+            android:title="@string/set_cloud_sync_title"
+            android:summary="@string/set_cloud_sync_summary"
+            android:icon="@drawable/ic_pref_archive"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="monthly_wrap_enabled"
+            android:title="@string/monthly_wrap_title"
+            android:summary="@string/monthly_wrap_summary"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_pref_chart" />
+
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ PERFORMANCE ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Performance"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.Preference
+            android:key="buffer_size"
+            android:title="Buffer Size"
+            android:summary="Send and receive buffer sizes"  android:icon="@drawable/ic_pref_gauge"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:title="Data Compression"
+            android:key="data_compression"
+            android:summary="Compresses and speeds up data transfer for files/data that can be compressed. NOT recommended for low memory devices."
+            android:defaultValue="true"  android:icon="@drawable/ic_pref_archive"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ PING ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Ping Utility"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:key="auto_ping"
+            android:summary="Pinger with url for keep-alive connection, used for stabilizing and preventing your connection from sleeping."
+            android:title="Auto Ping"  android:icon="@drawable/ic_pref_pulse"/>
+
+        <com.nusantara.injector.view.SummaryEditTextPreference
+            android:dependency="auto_ping"
+            android:key="ping_server"
+            android:title="Ping Server"
+            android:summary="Set ping server"
+            android:defaultValue="clients3.google.com"
+            android:dialogLayout="@layout/pref_dialog_edittext_fix"  android:icon="@drawable/ic_pref_server"/>
+
+        <com.nusantara.injector.view.SummaryEditTextPreference
+            android:key="pingerSSH"
+            android:title="@string/title_ping_time"
+            android:maxLength="3"
+            android:summary="@string/no_value"
+            android:singleLine="true"
+            android:dialogLayout="@layout/pref_dialog_number"  android:icon="@drawable/ic_pref_pulse"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ DNS & FORWARDING ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="DNS &amp; Forwarding"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:key="udpForward"
+            android:title="@string/title_forward_udp"  android:icon="@drawable/ic_pref_network"/>
+
+        <com.nusantara.injector.view.SummaryEditTextPreference
+            android:key="udpResolver"
+            android:title="@string/title_resolver_udp"
+            android:dialogLayout="@layout/pref_dialog_edittext_fix"  android:icon="@drawable/ic_pref_globe"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="dnsForward"
+            android:title="@string/title_forward_dns"  android:icon="@drawable/ic_pref_network"/>
+
+        <com.nusantara.injector.view.SummaryEditTextPreference
+            android:key="dnsResolver1"
+            android:title="@string/title_dns_primary"
+            android:dialogLayout="@layout/pref_dialog_edittext_fix"  android:icon="@drawable/ic_pref_globe"/>
+
+        <com.nusantara.injector.view.SummaryEditTextPreference
+            android:key="dnsResolver2"
+            android:title="@string/title_dns_secondary"
+            android:dialogLayout="@layout/pref_dialog_edittext_fix"  android:icon="@drawable/ic_pref_globe"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ SHARING ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Sharing"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:key="tetherSubnet"
+            android:title="Share VPN via Hotspot"
+            android:summary="Routes tethered clients through the tunnel subnet"  android:icon="@drawable/ic_pref_share"/>
+
+        <androidx.preference.Preference
+            android:key="hotspot_open_settings"
+            android:title="Open Android Hotspot Settings"
+            android:summary="Opens the system tethering screen"  android:icon="@drawable/ic_pref_network"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ PRIVACY & LOGS ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Privacy &amp; Logs"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:key="redact_logs"
+            android:title="Redact connection details in logs"
+            android:summary="Hides server addresses, IPs and credentials in the log view and in shared logs. Crash reports are never redacted, so they stay readable."
+            android:defaultValue="true"  android:icon="@drawable/ic_pref_eye"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:key="hideLog"
+            android:title="@string/title_hide_log"  android:icon="@drawable/ic_pref_eye"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:key="autoClearLogs"
+            android:title="@string/title_auto_clear_log"  android:icon="@drawable/ic_pref_trash"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ APPEARANCE ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="@string/category_settings_adicionais"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.ListPreference
+            android:key="app_font"
+            android:defaultValue=""
+            android:entries="@array/pref_app_font_labels"
+            android:entryValues="@array/pref_app_font_values"
+            android:title="App font"
+            android:summary="Change the typeface used across the whole app"
+            android:icon="@drawable/ic_pref_palette"/>
+
+        <androidx.preference.ListPreference
+            android:key="modeNight"
+            android:defaultValue="off"
+            android:entries="@array/pref_modoNoturno_option_labels"
+            android:entryValues="@array/pref_modoNoturno_option_values"
+            android:title="@string/title_mode_night"  android:icon="@drawable/ic_pref_moon"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="theme_amoled"
+            android:title="@string/set_theme_amoled_title"
+            android:summary="@string/set_theme_amoled_summary"
+            android:defaultValue="false"  android:icon="@drawable/ic_pref_moon"/>
+
+        <androidx.preference.ListPreference
+            android:key="theme_accent"
+            android:defaultValue="0"
+            android:entries="@array/pref_accent_labels"
+            android:entryValues="@array/pref_accent_values"
+            android:title="@string/set_theme_accent_title"
+            android:summary="@string/set_theme_accent_summary"
+            android:icon="@drawable/ic_pref_palette"/>
+
+        <androidx.preference.Preference
+            android:key="app_icon"
+            android:title="App icon"
+            android:summary="Change the launcher icon (Premium)"
+            android:icon="@drawable/ic_pref_palette"/>
+
+        <androidx.preference.Preference
+            android:key="notif_sound"
+            android:title="Notification sound"
+            android:summary="Choose from 3 sounds with preview (Premium)"
+            android:icon="@drawable/ic_pref_star"/>
+
+        <androidx.preference.Preference
+            android:key="bg_notifications_fix"
+            android:title="Background notifications"
+            android:summary="Fix notifications that only arrive when the app is open"
+            android:icon="@drawable/ic_pref_star"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="notif_ch_updates"
+            android:title="@string/notif_channel_updates"
+            android:defaultValue="true"  android:icon="@drawable/ic_pref_chat"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="notif_ch_account"
+            android:title="@string/notif_channel_account"
+            android:defaultValue="true"  android:icon="@drawable/ic_person"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="notif_ch_servers"
+            android:title="@string/notif_channel_servers"
+            android:defaultValue="true"  android:icon="@drawable/ic_pref_server"/>
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="notif_ch_offers"
+            android:title="@string/notif_channel_offers"
+            android:defaultValue="true"  android:icon="@drawable/ic_pref_star"/>
+    </androidx.preference.PreferenceCategory>
+
+    <!-- ============ ABOUT ============ -->
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="About"
+        android:icon="@drawable/ic_pref_doc">
+
+        <androidx.preference.Preference
+            android:key="stats_info"
+            android:title="Anonymous usage stats"  android:icon="@drawable/ic_pref_chart"/>
+    </androidx.preference.PreferenceCategory>
+
+    <androidx.preference.PreferenceCategory android:layout="@layout/pref_category_card" android:title="Stability &amp; data">
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:defaultValue="true"
+            android:icon="@drawable/ic_pref_bolt"
+            android:key="smart_data_saving"
+            android:summary="Idle traffic while the screen is off is not counted as data used"
+            android:title="Smart data saving" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:defaultValue="false"
+            android:icon="@drawable/ic_pref_gauge"
+            android:key="battery_saver"
+            android:summary="Fewer background checks and no notification polling while on"
+            android:title="Battery saver" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:widgetLayout="@layout/pref_widget_switch"
+            android:defaultValue="true"
+            android:icon="@drawable/ic_pref_star"
+            android:key="live_notifications"
+            android:summary="Announcements from the server, delivered without opening the app"
+            android:title="Server notifications" />
+
+        <androidx.preference.Preference
+            android:icon="@drawable/ic_pref_play"
+            android:key="notify_test"
+            android:summary="Checks the notification channel end to end"
+            android:title="Send a test notification" />
+
+    </androidx.preference.PreferenceCategory>
+
+</androidx.preference.PreferenceScreen>
