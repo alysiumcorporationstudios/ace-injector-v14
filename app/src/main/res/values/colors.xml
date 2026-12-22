@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ace_bg">#EAEAEA</color>
+    <color name="ace_accent">#694CFF</color>
+    <color name="ace_gold">#FFCD50</color>
+    <color name="ic_launcher_bg">#141226</color>
+</resources>

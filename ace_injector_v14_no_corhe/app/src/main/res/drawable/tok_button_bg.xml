@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- THE button background: enabled = theme accent, disabled = outline.
-     Colours come from the theme (light/dark + accent overlay). -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_enabled="false" android:drawable="@drawable/tok_button_disabled" />
-    <item android:drawable="@drawable/tok_button_enabled" />
-</selector>

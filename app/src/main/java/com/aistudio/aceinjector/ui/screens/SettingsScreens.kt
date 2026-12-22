@@ -1,0 +1,545 @@
+package com.aistudio.aceinjector.ui.screens
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AppSettingsAlt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DataSaverOn
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.aistudio.aceinjector.service.NotificationHelper
+import com.aistudio.aceinjector.ui.AceUiState
+import com.aistudio.aceinjector.ui.AceViewModel
+import com.aistudio.aceinjector.ui.components.AceCard
+import com.aistudio.aceinjector.ui.components.AceFeatureIcon
+import com.aistudio.aceinjector.ui.components.AceScreenHeader
+import com.aistudio.aceinjector.ui.components.AceSectionLabel
+import com.aistudio.aceinjector.ui.theme.AccentOption
+import com.aistudio.aceinjector.ui.theme.AceGold
+import com.aistudio.aceinjector.ui.theme.AppFontOption
+import com.aistudio.aceinjector.ui.theme.LocalAceColors
+import com.aistudio.aceinjector.ui.theme.NightModeOption
+
+@Composable
+fun SettingsScreen(
+    state: AceUiState,
+    viewModel: AceViewModel,
+    onOpenAccount: () -> Unit,
+    onOpenPremium: () -> Unit,
+    onOpenDnsPresets: () -> Unit,
+    onOpenSplitTunnel: () -> Unit,
+    onOpenSchedule: () -> Unit,
+    onOpenDataAlerts: () -> Unit,
+    onOpenAppLock: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    val context = LocalContext.current
+    val ace = LocalAceColors.current
+    val s = state.settings
+    var showSshDialog by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                AceScreenHeader(
+                    title = "Settings",
+                    subtitle = "Tunnel, features, appearance & privacy"
+                )
+            }
+
+            item { AceSectionLabel("Plan & Billing") }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Star,
+                    tint = AceGold,
+                    title = "ACE Premium",
+                    subtitle = if (state.account.isPremium) "Active — thank you for supporting ACE" else "Unlock unlimited time, AI & themes",
+                    tag = "settings_premium",
+                    onClick = onOpenPremium
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.AccountCircle,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "Account & Plan",
+                    subtitle = if (state.account.isAuthenticated) state.account.email else "Guest session — sign in with Google",
+                    tag = "settings_account",
+                    onClick = onOpenAccount
+                )
+            }
+
+            item { AceSectionLabel("Tunnel & Advanced") }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Key,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "SSH Credentials",
+                    subtitle = if (s.sshHost.isNotBlank()) "${s.sshHost}:${s.sshPort} (${s.sshUsername})" else "Tap to configure host, port, user & password",
+                    tag = "settings_ssh",
+                    onClick = { showSshDialog = true }
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Dns,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "DNS Presets",
+                    subtitle = "${s.dnsPrimary} / ${s.dnsSecondary}",
+                    tag = "settings_dns",
+                    onClick = onOpenDnsPresets
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.AppSettingsAlt,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "Split Tunneling",
+                    subtitle = "${s.splitApps.size} app(s) • ${if (s.splitBypassMode) "Bypass selected" else "Only selected"}",
+                    tag = "settings_split_tunnel",
+                    onClick = onOpenSplitTunnel
+                )
+            }
+            item {
+                AceCard {
+                    SettingsSwitchRow("UDP forwarding", "Route UDP packets through gateway", s.udpForward) {
+                        viewModel.updateBoolPref("udp_forward", it)
+                    }
+                    SettingsSwitchRow("DNS forwarding", "Forward DNS queries over tunnel", s.dnsForward) {
+                        viewModel.updateBoolPref("dns_forward", it)
+                    }
+                    SettingsSwitchRow("Data compression", "Compress SSH payload stream", s.dataCompression) {
+                        viewModel.updateBoolPref("data_compression", it)
+                    }
+                    SettingsSwitchRow("Auto ping keepalive", "Send periodic keepalive to ${s.pingServer}", s.autoPing) {
+                        viewModel.updateBoolPref("auto_ping", it)
+                    }
+                }
+            }
+
+            item { AceSectionLabel("ACE Features") }
+            item {
+                AceCard {
+                    SettingsSwitchRow("Kill switch", "Block leaks if tunnel drops unexpectedly", s.killSwitch) {
+                        viewModel.updateBoolPref("kill_switch", it)
+                    }
+                    SettingsSwitchRow("Auto-reconnect", "Retry connection automatically on drop", s.autoReconnect) {
+                        viewModel.updateBoolPref("auto_reconnect", it)
+                    }
+                    SettingsSwitchRow("Auto-connect on launch", "Start last active tunnel when app opens", s.autoConnectLaunch) {
+                        viewModel.updateBoolPref("auto_connect_launch", it)
+                    }
+                    SettingsSwitchRow("Network auto-pick", "Suggest servers for current operator", s.networkAutoPick) {
+                        viewModel.updateBoolPref("network_auto_pick", it)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Retry attempts: ${s.retryCount}", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = s.retryCount.toFloat(),
+                        onValueChange = { viewModel.updateIntPref("retry_count", it.toInt()) },
+                        valueRange = 1f..10f,
+                        steps = 8
+                    )
+                }
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Schedule,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "Scheduled Connects",
+                    subtitle = "${state.schedules.count { it.enabled }} active schedule(s)",
+                    tag = "settings_schedules",
+                    onClick = onOpenSchedule
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.DataSaverOn,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "Data Alerts",
+                    subtitle = "Daily: ${if (s.dailyAlertMb > 0) "${s.dailyAlertMb} MB" else "Off"} • Monthly: ${if (s.monthlyAlertGb > 0) "${s.monthlyAlertGb} GB" else "Off"}",
+                    tag = "settings_data_alerts",
+                    onClick = onOpenDataAlerts
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Lock,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "App Lock & Recents Privacy",
+                    subtitle = "Lock: ${if (s.appLockEnabled) "ON" else "OFF"} • Hide recents: ${if (s.hideRecents) "ON" else "OFF"}",
+                    tag = "settings_app_lock",
+                    onClick = onOpenAppLock
+                )
+            }
+
+            item { AceSectionLabel("Performance & Sharing") }
+            item {
+                AceCard {
+                    Text("Send buffer: ${s.bufferSendKb} KB", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = s.bufferSendKb.toFloat(),
+                        onValueChange = { viewModel.updateIntPref("buffer_send_kb", it.toInt()) },
+                        valueRange = 4f..128f
+                    )
+                    Text("Receive buffer: ${s.bufferRecvKb} KB", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = s.bufferRecvKb.toFloat(),
+                        onValueChange = { viewModel.updateIntPref("buffer_recv_kb", it.toInt()) },
+                        valueRange = 4f..256f
+                    )
+                }
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.WifiTethering,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "Hotspot & Tethering",
+                    subtitle = "Open Android hotspot settings",
+                    tag = "settings_tethering",
+                    onClick = {
+                        val ok = runCatching {
+                            context.startActivity(Intent("android.settings.TETHER_SETTINGS"))
+                        }.isSuccess
+                        if (!ok) {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
+                        }
+                    }
+                )
+            }
+
+            item { AceSectionLabel("Appearance") }
+            item {
+                AceCard {
+                    Text("Theme mode", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NightModeOption.entries.forEach { mode ->
+                            FilterChip(
+                                selected = s.nightMode == mode,
+                                onClick = { viewModel.setNightMode(mode) },
+                                label = { Text(mode.label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SettingsSwitchRow("AMOLED pure black", "True black background in dark mode", s.amoled) {
+                        viewModel.setAmoled(it)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Accent color", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AccentOption.entries.forEach { opt ->
+                            val selected = s.accent == opt
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(opt.color.copy(alpha = 0.14f))
+                                    .clickable { viewModel.setAccent(opt) }
+                                    .testTag("accent_swatch_${opt.index}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(opt.color)
+                                        .border(
+                                            if (selected) 2.5.dp else 1.dp,
+                                            if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                            CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = "${opt.label} selected",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("App font", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppFontOption.entries.forEach { f ->
+                            FilterChip(
+                                selected = s.font == f,
+                                onClick = { viewModel.setFont(f) },
+                                label = { Text(f.label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { AceSectionLabel("Notifications & Logs") }
+            item {
+                AceCard {
+                    Text("Notification sound (tap to preview)", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("chime" to "Chime", "drop" to "Drop", "ping" to "Ping").forEach { (key, label) ->
+                            FilterChip(
+                                selected = s.notifSound == key,
+                                onClick = { viewModel.setNotifSound(key) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SettingsSwitchRow("Live status notification", "Show persistent tunnel notification", s.liveNotifications) {
+                        viewModel.updateBoolPref("live_notifications", it)
+                    }
+                    SettingsSwitchRow("Redact IPs & secrets in logs", "Mask sensitive values in live log output", s.redactLogs) {
+                        viewModel.updateBoolPref("redact_logs", it)
+                    }
+                    SettingsSwitchRow("Auto-clear logs on connect", "Start each session with a clean log", s.autoClearLogs) {
+                        viewModel.updateBoolPref("auto_clear_logs", it)
+                    }
+                    SettingsSwitchRow("Smart data saving", "Throttle background polling on metered data", s.smartDataSaving) {
+                        viewModel.updateBoolPref("smart_data_saving", it)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        onClick = {
+                            NotificationHelper.previewSound(context, s.notifSound)
+                            val posted = NotificationHelper.postAlert(
+                                context,
+                                9901,
+                                "ACE Injector test",
+                                "Notification sound preview (${s.notifSound})."
+                            )
+                            viewModel.emitToast(if (posted) "Test notification sent" else "Grant notification permission in system settings")
+                        },
+                        modifier = Modifier.testTag("send_test_notification_button")
+                    ) {
+                        Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Send test notification")
+                    }
+                }
+            }
+
+            item { AceSectionLabel("About & System") }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Security,
+                    tint = ace.success,
+                    title = "About & Security Check",
+                    subtitle = "Version info, integrity checks & open-source licenses",
+                    tag = "settings_about",
+                    onClick = onOpenAbout
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Restore,
+                    tint = ace.danger,
+                    title = "Reset defaults",
+                    subtitle = "Restore tunnel, theme & alert preferences",
+                    tag = "settings_reset",
+                    onClick = { showResetDialog = true }
+                )
+            }
+        }
+    }
+
+    if (showSshDialog) {
+        var host by remember { mutableStateOf(s.sshHost) }
+        var portText by remember { mutableStateOf(s.sshPort.toString()) }
+        var user by remember { mutableStateOf(s.sshUsername) }
+        var pass by remember { mutableStateOf(s.sshPassword) }
+        AlertDialog(
+            onDismissRequest = { showSshDialog = false },
+            title = { Text("SSH Credentials") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text("SSH Host") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = portText,
+                        onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = user,
+                        onValueChange = { user = it },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = { pass = it },
+                        label = { Text("Password (Keystore encrypted)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateSshCredentials(host, portText.toIntOrNull() ?: 22, user, pass)
+                        showSshDialog = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSshDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("Reset all settings?") },
+            text = { Text("Your saved V2Ray profiles and account session will be kept, while preferences return to defaults.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.resetAllSettings()
+                        showResetDialog = false
+                    }
+                ) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    AceCard(onClick = onClick, modifier = Modifier.testTag(tag)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            AceFeatureIcon(icon = icon, tint = tint)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

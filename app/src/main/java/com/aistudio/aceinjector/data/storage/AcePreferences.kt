@@ -1,0 +1,478 @@
+package com.aistudio.aceinjector.data.storage
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.aistudio.aceinjector.data.model.AccountProfile
+import com.aistudio.aceinjector.data.model.ConnectSchedule
+import com.aistudio.aceinjector.data.model.ServerEntry
+import com.aistudio.aceinjector.data.model.ServerUsage
+import com.aistudio.aceinjector.data.model.TunnelMethod
+import com.aistudio.aceinjector.data.model.UsageDay
+import com.aistudio.aceinjector.data.model.V2RayProfile
+import com.aistudio.aceinjector.ui.theme.AccentOption
+import com.aistudio.aceinjector.ui.theme.AppFontOption
+import com.aistudio.aceinjector.ui.theme.NightModeOption
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class AppSettingsSnapshot(
+    val onboarded: Boolean = false,
+    val tunnelMethod: TunnelMethod = TunnelMethod.SSH_DIRECT,
+    val activeServerName: String = "",
+    val activeServerId: String = "",
+    val activeV2RayId: String = "",
+    val sshHost: String = "",
+    val sshPort: Int = 22,
+    val sshUsername: String = "",
+    val sshPassword: String = "",
+    val payload: String = "",
+    val customPayload: Boolean = false,
+    val proxyHost: String = "",
+    val proxyPort: Int = 8080,
+    val sniHost: String = "",
+    val configMessage: String = "",
+    val configExpiryMs: Long = 0L,
+    val configLocked: Boolean = false,
+    val udpgwAddr: String = "127.0.0.1:7300",
+    val hy2Endpoint: String = "",
+    val slowDnsServer: String = "",
+    val slowDnsPubKey: String = "",
+    val slowDnsNs: String = "",
+    val nightMode: NightModeOption = NightModeOption.SYSTEM,
+    val amoled: Boolean = false,
+    val accent: AccentOption = AccentOption.DEFAULT,
+    val font: AppFontOption = AppFontOption.DEFAULT,
+    val notifSound: String = "chime",
+    val killSwitch: Boolean = false,
+    val autoReconnect: Boolean = false,
+    val autoConnectLaunch: Boolean = false,
+    val retryCount: Int = 3,
+    val hideRecents: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val networkAutoPick: Boolean = false,
+    val monthlyWrapEnabled: Boolean = false,
+    val dataCompression: Boolean = true,
+    val autoPing: Boolean = false,
+    val pingServer: String = "clients3.google.com",
+    val pingIntervalSec: Int = 10,
+    val udpForward: Boolean = false,
+    val dnsForward: Boolean = false,
+    val dnsPrimary: String = "8.8.8.8",
+    val dnsSecondary: String = "8.8.4.4",
+    val bufferSendKb: Int = 16,
+    val bufferRecvKb: Int = 32,
+    val splitBypassMode: Boolean = true,
+    val splitApps: Set<String> = emptySet(),
+    val redactLogs: Boolean = true,
+    val hideLogOnStart: Boolean = false,
+    val autoClearLogs: Boolean = false,
+    val smartDataSaving: Boolean = true,
+    val batterySaver: Boolean = false,
+    val liveNotifications: Boolean = true,
+    val notifChUpdates: Boolean = true,
+    val notifChAccount: Boolean = true,
+    val notifChServers: Boolean = true,
+    val notifChOffers: Boolean = true,
+    val dailyAlertMb: Int = 0,
+    val monthlyAlertGb: Int = 0,
+    val statsOptIn: Boolean = false,
+    val favourites: Set<String> = emptySet(),
+    val remainingFreeMs: Long = FREE_LIMIT_MS
+) {
+    companion object {
+        const val FREE_LIMIT_MS = 3L * 60L * 60L * 1000L
+        const val HOUR_MS = 60L * 60L * 1000L
+    }
+}
+
+class AcePreferences(context: Context) {
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+
+    fun loadSettings(): AppSettingsSnapshot = AppSettingsSnapshot(
+        onboarded = prefs.getBoolean("onboarded", false),
+        tunnelMethod = TunnelMethod.fromId(prefs.getInt("tunnel_method", 0)),
+        activeServerName = prefs.getString("current_server_name", "").orEmpty(),
+        activeServerId = prefs.getString("current_server_id", "").orEmpty(),
+        activeV2RayId = prefs.getString("active_v2ray_id", "").orEmpty(),
+        sshHost = prefs.getString("ssh_host", "").orEmpty(),
+        sshPort = prefs.getInt("ssh_port", 22),
+        sshUsername = prefs.getString("ssh_user", "").orEmpty(),
+        sshPassword = prefs.getString("ssh_pass_enc", "")?.takeIf { it.isNotBlank() }?.let { KeystoreCrypto.decrypt(it) }.orEmpty(),
+        payload = prefs.getString("payload", "").orEmpty(),
+        customPayload = prefs.getBoolean("custom_payload", false),
+        proxyHost = prefs.getString("proxy_host", "").orEmpty(),
+        proxyPort = prefs.getInt("proxy_port", 8080),
+        sniHost = prefs.getString("sni_host", "").orEmpty(),
+        configMessage = prefs.getString("config_msg", "").orEmpty(),
+        configExpiryMs = prefs.getLong("config_expiry_ms", 0L),
+        configLocked = prefs.getBoolean("config_locked", false),
+        udpgwAddr = prefs.getString("udpgw_addr", "127.0.0.1:7300").orEmpty(),
+        hy2Endpoint = prefs.getString("hy2_endpoint", "").orEmpty(),
+        slowDnsServer = prefs.getString("slowdns_server", "").orEmpty(),
+        slowDnsPubKey = prefs.getString("slowdns_pubkey", "").orEmpty(),
+        slowDnsNs = prefs.getString("slowdns_ns", "").orEmpty(),
+        nightMode = NightModeOption.fromKey(prefs.getString("mode_night", "system").orEmpty()),
+        amoled = prefs.getBoolean("theme_amoled", false),
+        accent = AccentOption.fromIndex(prefs.getInt("theme_accent_index", 0)),
+        font = AppFontOption.fromKey(prefs.getString("app_font", "").orEmpty()),
+        notifSound = prefs.getString("notif_sound", "chime").orEmpty(),
+        killSwitch = prefs.getBoolean("kill_switch", false),
+        autoReconnect = prefs.getBoolean("auto_reconnect", false),
+        autoConnectLaunch = prefs.getBoolean("auto_connect_launch", false),
+        retryCount = prefs.getInt("retry_count", 3),
+        hideRecents = prefs.getBoolean("hide_recents", false),
+        appLockEnabled = prefs.getBoolean("app_lock", false),
+        networkAutoPick = prefs.getBoolean("network_auto_pick", false),
+        monthlyWrapEnabled = prefs.getBoolean("monthly_wrap_enabled", false),
+        dataCompression = prefs.getBoolean("data_compression", true),
+        autoPing = prefs.getBoolean("auto_ping", false),
+        pingServer = prefs.getString("ping_server", "clients3.google.com").orEmpty(),
+        pingIntervalSec = prefs.getInt("ping_interval", 10),
+        udpForward = prefs.getBoolean("udp_forward", false),
+        dnsForward = prefs.getBoolean("dns_forward", false),
+        dnsPrimary = prefs.getString("dns_primary", "8.8.8.8").orEmpty(),
+        dnsSecondary = prefs.getString("dns_secondary", "8.8.4.4").orEmpty(),
+        bufferSendKb = prefs.getInt("buffer_send_kb", 16),
+        bufferRecvKb = prefs.getInt("buffer_recv_kb", 32),
+        splitBypassMode = prefs.getBoolean("split_bypass_mode", true),
+        splitApps = prefs.getStringSet("split_apps", emptySet())?.toSet().orEmpty(),
+        redactLogs = prefs.getBoolean("redact_logs", true),
+        hideLogOnStart = prefs.getBoolean("hide_log", false),
+        autoClearLogs = prefs.getBoolean("auto_clear_logs", false),
+        smartDataSaving = prefs.getBoolean("smart_data_saving", true),
+        batterySaver = prefs.getBoolean("battery_saver", false),
+        liveNotifications = prefs.getBoolean("live_notifications", true),
+        notifChUpdates = prefs.getBoolean("notif_ch_updates", true),
+        notifChAccount = prefs.getBoolean("notif_ch_account", true),
+        notifChServers = prefs.getBoolean("notif_ch_servers", true),
+        notifChOffers = prefs.getBoolean("notif_ch_offers", true),
+        dailyAlertMb = prefs.getInt("daily_alert_mb", 0),
+        monthlyAlertGb = prefs.getInt("monthly_alert_gb", 0),
+        statsOptIn = prefs.getBoolean("stats_opt_in", false),
+        favourites = prefs.getStringSet("fav_servers", emptySet())?.toSet().orEmpty(),
+        remainingFreeMs = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
+    )
+
+    fun update(block: SharedPreferences.Editor.() -> Unit) {
+        prefs.edit().apply(block).apply()
+    }
+
+    fun setSshPassword(password: String) {
+        val enc = if (password.isBlank()) "" else KeystoreCrypto.encrypt(password)
+        prefs.edit().putString("ssh_pass_enc", enc).apply()
+    }
+
+    fun applyServer(server: ServerEntry) {
+        update {
+            putString("current_server_name", server.name)
+            putString("current_server_id", server.id)
+            putInt("tunnel_method", TunnelMethod.fromServerType(server.tunnelType).id)
+            if (!server.isV2Ray) {
+                putString("ssh_host", server.host)
+                putInt("ssh_port", if (server.port > 0) server.port else 443)
+                putString("ssh_user", server.username)
+                putString("ssh_pass_enc", if (server.password.isBlank()) "" else KeystoreCrypto.encrypt(server.password))
+                putString("payload", server.payload)
+                putBoolean("custom_payload", server.payload.isNotBlank())
+                putString("sni_host", server.sni)
+                putString("proxy_host", server.proxyHost)
+                putInt("proxy_port", if (server.proxyPort > 0) server.proxyPort else 8080)
+                putBoolean("config_locked", server.locked)
+            }
+        }
+    }
+
+    fun resetDefaults() {
+        val onboarded = prefs.getBoolean("onboarded", true)
+        val remaining = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
+        prefs.edit().clear()
+            .putBoolean("onboarded", onboarded)
+            .putLong("remaining_free_ms", remaining)
+            .apply()
+    }
+
+    // ---- Account & PKCE ----
+    fun loadAccount(): AccountProfile = AccountProfile(
+        isAuthenticated = !prefs.getString("access_token_enc", "").isNullOrBlank(),
+        isGuest = prefs.getBoolean("is_guest", true),
+        userId = prefs.getString("user_id", "").orEmpty(),
+        email = prefs.getString("user_email", "").orEmpty(),
+        displayName = prefs.getString("display_name", "Guest session").orEmpty(),
+        username = prefs.getString("public_username", "").orEmpty(),
+        plan = prefs.getString("plan", "free").orEmpty(),
+        planExpiresAtMs = prefs.getLong("plan_expires_at", 0L),
+        referralCode = prefs.getString("referral_code", "").orEmpty(),
+        invitedCount = prefs.getInt("invited_count", 0)
+    )
+
+    fun saveSession(
+        accessToken: String,
+        refreshToken: String,
+        userId: String,
+        email: String,
+        displayName: String
+    ) {
+        update {
+            putString("access_token_enc", if (accessToken.isBlank()) "" else KeystoreCrypto.encrypt(accessToken))
+            putString("refresh_token_enc", if (refreshToken.isBlank()) "" else KeystoreCrypto.encrypt(refreshToken))
+            putString("user_id", userId)
+            putString("user_email", email)
+            putString("display_name", displayName.ifBlank { email.substringBefore("@").ifBlank { "Account" } })
+            putBoolean("is_guest", false)
+            putBoolean("onboarded", true)
+        }
+    }
+
+    fun updatePlan(plan: String, expiresAtMs: Long) {
+        update {
+            putString("plan", plan)
+            putLong("plan_expires_at", expiresAtMs)
+        }
+    }
+
+    fun accessToken(): String = prefs.getString("access_token_enc", "")
+        ?.takeIf { it.isNotBlank() }?.let { KeystoreCrypto.decrypt(it) }.orEmpty()
+
+    fun refreshToken(): String = prefs.getString("refresh_token_enc", "")
+        ?.takeIf { it.isNotBlank() }?.let { KeystoreCrypto.decrypt(it) }.orEmpty()
+
+    fun storePkceVerifier(verifier: String) {
+        update { putString("pkce_verifier", verifier) }
+    }
+
+    fun consumePkceVerifier(): String {
+        val v = prefs.getString("pkce_verifier", "").orEmpty()
+        update { remove("pkce_verifier") }
+        return v
+    }
+
+    fun logout() {
+        update {
+            remove("access_token_enc")
+            remove("refresh_token_enc")
+            remove("user_id")
+            remove("user_email")
+            putString("display_name", "Guest session")
+            putString("plan", "free")
+            putLong("plan_expires_at", 0L)
+            putBoolean("is_guest", true)
+        }
+    }
+
+    // ---- Schedules ----
+    fun loadSchedules(): List<ConnectSchedule> {
+        val raw = prefs.getString("schedules_json", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { ConnectSchedule.fromJson(it) }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSchedules(list: List<ConnectSchedule>) {
+        val arr = JSONArray()
+        list.take(5).forEach { arr.put(it.toJson()) }
+        update { putString("schedules_json", arr.toString()) }
+    }
+
+    // ---- Offline servers cache ----
+    private fun serversCacheFile(): File {
+        val dir = File(appContext.filesDir, "downloaded_configs")
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, "servers.json")
+    }
+
+    fun saveOfflineServers(servers: List<ServerEntry>): Boolean = runCatching {
+        val arr = JSONArray()
+        servers.forEach { arr.put(it.toJson()) }
+        serversCacheFile().writeText(arr.toString())
+        true
+    }.getOrDefault(false)
+
+    fun loadOfflineServers(): List<ServerEntry> = runCatching {
+        val f = serversCacheFile()
+        if (!f.exists()) return emptyList()
+        val arr = JSONArray(f.readText())
+        (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { ServerEntry.fromJson(it) } }
+    }.getOrDefault(emptyList())
+
+    // ---- Encrypted V2Ray Profiles ----
+    fun loadV2RayProfiles(): List<V2RayProfile> {
+        val enc = prefs.getString("v2ray_profiles_enc", "").orEmpty()
+        if (enc.isBlank()) return emptyList()
+        val raw = KeystoreCrypto.decrypt(enc) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { V2RayProfile.fromJson(it) } }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveV2RayProfiles(profiles: List<V2RayProfile>) {
+        val arr = JSONArray()
+        profiles.forEach { arr.put(it.toJson()) }
+        val enc = KeystoreCrypto.encrypt(arr.toString())
+        update { putString("v2ray_profiles_enc", enc) }
+    }
+
+    // ---- Read/hidden notifications ----
+    fun readNotifIds(): Set<String> = prefs.getStringSet("notif_read_ids", emptySet())?.toSet().orEmpty()
+    fun hiddenNotifIds(): Set<String> = prefs.getStringSet("notif_hidden_ids", emptySet())?.toSet().orEmpty()
+    fun markNotifRead(id: String) {
+        update { putStringSet("notif_read_ids", readNotifIds() + id) }
+    }
+    fun markAllNotifsRead(ids: Collection<String>) {
+        update { putStringSet("notif_read_ids", readNotifIds() + ids) }
+    }
+    fun hideNotif(id: String) {
+        update { putStringSet("notif_hidden_ids", hiddenNotifIds() + id) }
+    }
+    fun hideAllNotifs(ids: Collection<String>) {
+        update { putStringSet("notif_hidden_ids", hiddenNotifIds() + ids) }
+    }
+
+    // ---- Config export/import helper ----
+    fun exportConfigJson(): String {
+        val s = loadSettings()
+        return JSONObject().apply {
+            put("app", "ACE Injector")
+            put("version", 14)
+            put("tunnel_method", s.tunnelMethod.id)
+            put("server_name", s.activeServerName)
+            put("ssh_host", s.sshHost)
+            put("ssh_port", s.sshPort)
+            put("ssh_user", s.sshUsername)
+            put("payload", s.payload)
+            put("custom_payload", s.customPayload)
+            put("proxy_host", s.proxyHost)
+            put("proxy_port", s.proxyPort)
+            put("sni_host", s.sniHost)
+            put("message", s.configMessage)
+            put("expires_at", s.configExpiryMs)
+            put("locked", s.configLocked)
+        }.toString(2)
+    }
+
+    fun importConfigJson(raw: String): Result<String> = runCatching {
+        val o = JSONObject(raw)
+        val expiry = o.optLong("expires_at", 0L)
+        if (expiry > 0L && expiry <= System.currentTimeMillis()) {
+            error("This configuration file has expired.")
+        }
+        update {
+            putInt("tunnel_method", o.optInt("tunnel_method", 0))
+            putString("current_server_name", o.optString("server_name", "Imported Config"))
+            putString("ssh_host", o.optString("ssh_host", ""))
+            putInt("ssh_port", o.optInt("ssh_port", 22))
+            putString("ssh_user", o.optString("ssh_user", ""))
+            putString("payload", o.optString("payload", ""))
+            putBoolean("custom_payload", o.optBoolean("custom_payload", false))
+            putString("proxy_host", o.optString("proxy_host", ""))
+            putInt("proxy_port", o.optInt("proxy_port", 8080))
+            putString("sni_host", o.optString("sni_host", ""))
+            putString("config_msg", o.optString("message", ""))
+            putLong("config_expiry_ms", expiry)
+            putBoolean("config_locked", o.optBoolean("locked", false))
+        }
+        o.optString("server_name", "Imported Config")
+    }
+}
+
+class UsageStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("ace_usage_store", Context.MODE_PRIVATE)
+    private val fmt = SimpleDateFormat("yyyyMMdd", Locale.US)
+
+    fun todayKey(): String = fmt.format(Date())
+
+    fun recordSession(serverName: String, rxBytes: Long, txBytes: Long, durationMs: Long) {
+        if (rxBytes <= 0 && txBytes <= 0 && durationMs <= 0) return
+        val key = todayKey()
+        val days = loadDays().associateBy { it.dateKey }.toMutableMap()
+        val prev = days[key] ?: UsageDay(key)
+        days[key] = prev.copy(
+            rxBytes = prev.rxBytes + rxBytes.coerceAtLeast(0L),
+            txBytes = prev.txBytes + txBytes.coerceAtLeast(0L),
+            durationMs = prev.durationMs + durationMs.coerceAtLeast(0L),
+            sessions = prev.sessions + 1
+        )
+        saveDays(days.values.sortedBy { it.dateKey }.takeLast(90))
+
+        if (serverName.isNotBlank()) {
+            val servers = loadServers().associateBy { it.serverName }.toMutableMap()
+            val prevS = servers[serverName] ?: ServerUsage(serverName)
+            servers[serverName] = prevS.copy(
+                bytes = prevS.bytes + (rxBytes + txBytes).coerceAtLeast(0L),
+                sessions = prevS.sessions + 1
+            )
+            saveServers(servers.values.sortedByDescending { it.bytes }.take(20))
+        }
+    }
+
+    fun loadDays(): List<UsageDay> {
+        val raw = prefs.getString("days_json", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                UsageDay(
+                    dateKey = o.optString("k"),
+                    rxBytes = o.optLong("rx"),
+                    txBytes = o.optLong("tx"),
+                    durationMs = o.optLong("dur"),
+                    sessions = o.optInt("s")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun loadServers(): List<ServerUsage> {
+        val raw = prefs.getString("servers_json", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                ServerUsage(
+                    serverName = o.optString("n"),
+                    bytes = o.optLong("b"),
+                    sessions = o.optInt("s")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun clearAll() {
+        prefs.edit().clear().apply()
+    }
+
+    private fun saveDays(list: List<UsageDay>) {
+        val arr = JSONArray()
+        list.forEach { d ->
+            arr.put(JSONObject().apply {
+                put("k", d.dateKey)
+                put("rx", d.rxBytes)
+                put("tx", d.txBytes)
+                put("dur", d.durationMs)
+                put("s", d.sessions)
+            })
+        }
+        prefs.edit().putString("days_json", arr.toString()).apply()
+    }
+
+    private fun saveServers(list: List<ServerUsage>) {
+        val arr = JSONArray()
+        list.forEach { s ->
+            arr.put(JSONObject().apply {
+                put("n", s.serverName)
+                put("b", s.bytes)
+                put("s", s.sessions)
+            })
+        }
+        prefs.edit().putString("servers_json", arr.toString()).apply()
+    }
+}
