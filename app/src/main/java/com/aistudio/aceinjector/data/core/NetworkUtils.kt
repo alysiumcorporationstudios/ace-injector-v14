@@ -98,10 +98,15 @@ object NetworkInspector {
 
     fun formatRemainingHours(ms: Long): String {
         if (ms == Long.MAX_VALUE) return "Unlimited"
-        val totalMin = (ms.coerceAtLeast(0L) / 60_000L)
-        val h = totalMin / 60L
-        val m = totalMin % 60L
-        return if (h > 0) "${h}h ${m}m left" else "${m}m left"
+        val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return when {
+            h > 0 -> "${h}h ${m}m left"
+            m > 0 -> "${m}m ${"%02d".format(s)}s left"
+            else -> "${s}s left"
+        }
     }
 }
 

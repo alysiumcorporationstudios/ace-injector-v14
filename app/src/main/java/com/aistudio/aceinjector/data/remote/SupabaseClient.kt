@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Clean OkHttp client for ACE Injector's Supabase REST endpoints and ASPIRE AI
- * streaming endpoint. Reads SUPABASE_URL and SUPABASE_KEY strictly from BuildConfig.
+ * streaming endpoint. Reads SUPABASE_URL and SUPABASE_KEY from BuildConfig
+ * (seeded with the project's default URL and publishable key).
  */
 class SupabaseClient(private val prefs: AcePreferences) {
 

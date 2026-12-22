@@ -75,6 +75,7 @@ import com.aistudio.aceinjector.ui.components.AceCard
 import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceEmptyState
 import com.aistudio.aceinjector.ui.components.AceFeatureIcon
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
 import com.aistudio.aceinjector.ui.theme.AceBlue
@@ -113,16 +114,16 @@ fun ToolsHubScreen(
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(viewModel.exportConfigJson().toByteArray(Charsets.UTF_8))
                 }
             }.onSuccess {
-                viewModel.emitToast("Config exported successfully")
+                viewModel.emitToast(".acei config exported successfully")
             }.onFailure {
-                viewModel.emitToast("Could not write file")
+                viewModel.emitToast("Could not write .acei file")
             }
         }
     }
@@ -174,6 +175,12 @@ fun ToolsHubScreen(
                 )
             }
 
+            item {
+                AceInlineBannerCard(
+                    isPremium = state.account.isPremium,
+                    adsInitialized = state.adState.initialized
+                )
+            }
             item { AceSectionLabel("Analytics & Alerts") }
             item {
                 ToolRowCard(
@@ -216,16 +223,16 @@ fun ToolsHubScreen(
                         Icon(Icons.Filled.Download, contentDescription = "Import config", tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(8.dp))
                         Text("Import Config", style = MaterialTheme.typography.titleSmall)
-                        Text("Open JSON via SAF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(".acei / JSON via SAF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AceCard(
-                        onClick = { exportLauncher.launch("ace-injector-config.json") },
+                        onClick = { exportLauncher.launch("ace-injector-config.acei") },
                         modifier = Modifier.weight(1f).testTag("tool_export_config")
                     ) {
                         Icon(Icons.Filled.Upload, contentDescription = "Export config", tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(8.dp))
                         Text("Export Config", style = MaterialTheme.typography.titleSmall)
-                        Text("Save JSON via SAF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Save .acei via SAF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -365,6 +372,13 @@ fun HostCheckerScreen(
                             }
                         }
                     }
+                }
+
+                item {
+                    AceInlineBannerCard(
+                        isPremium = state.account.isPremium,
+                        adsInitialized = state.adState.initialized
+                    )
                 }
 
                 state.hostResult?.let { result ->
@@ -508,6 +522,11 @@ fun LogsScreen(
                     )
                 }
             }
+            AceInlineBannerCard(
+                isPremium = state.account.isPremium,
+                adsInitialized = state.adState.initialized,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
             Spacer(Modifier.height(8.dp))
             LazyColumn(
                 state = listState,
@@ -577,7 +596,9 @@ fun AspireAiScreen(
                 onBack = onBack
             )
 
-            if (!state.account.isPremium) {
+            val isPremium = state.account.isPremium
+
+            if (!isPremium) {
                 AceCard(
                     onClick = onOpenPremium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -585,14 +606,21 @@ fun AspireAiScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = AceGold)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Premium perk", style = MaterialTheme.typography.titleSmall, color = ace.warning)
+                            Text("Premium Feature", style = MaterialTheme.typography.titleSmall, color = ace.warning)
                             Text(
-                                "Upgrade to ACE Premium for unlimited ASPIRE AI troubleshooting.",
+                                "Upgrade to ACE Premium to unlock ASPIRE AI troubleshooting.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        AceChip(label = "UPGRADE", color = AceGold)
+                        AceChip(label = "PRO", color = AceGold)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenPremium,
+                        modifier = Modifier.fillMaxWidth().testTag("aspire_ai_upgrade_button")
+                    ) {
+                        Text("Upgrade to ACE Premium")
                     }
                 }
             }
@@ -620,7 +648,10 @@ fun AspireAiScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             samples.forEach { sample ->
                                 OutlinedButton(
-                                    onClick = { input = sample },
+                                    onClick = {
+                                        if (isPremium) input = sample else onOpenPremium()
+                                    },
+                                    enabled = isPremium,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(sample, maxLines = 1)
@@ -671,24 +702,37 @@ fun AspireAiScreen(
             ) {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Ask about payloads, DNS, V2Ray…") },
+                    onValueChange = { if (isPremium) input = it },
+                    enabled = isPremium,
+                    placeholder = {
+                        Text(
+                            if (isPremium) "Ask about payloads, DNS, V2Ray…"
+                            else "ACE Premium required"
+                        )
+                    },
                     maxLines = 3,
                     modifier = Modifier.weight(1f).testTag("aspire_ai_input")
                 )
                 IconButton(
                     onClick = {
+                        if (!isPremium) {
+                            onOpenPremium()
+                            return@IconButton
+                        }
                         val prompt = input.trim()
                         if (prompt.isNotBlank()) {
                             input = ""
                             viewModel.sendChat(prompt)
                         }
                     },
-                    enabled = !state.chatStreaming && input.isNotBlank(),
+                    enabled = isPremium && !state.chatStreaming && input.isNotBlank(),
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary)
+                        .background(
+                            if (isPremium && input.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
                         .testTag("aspire_ai_send_button")
                 ) {
                     if (state.chatStreaming) {
@@ -701,7 +745,8 @@ fun AspireAiScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send prompt",
-                            tint = MaterialTheme.colorScheme.onPrimary
+                            tint = if (isPremium && input.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

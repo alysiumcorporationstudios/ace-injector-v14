@@ -1,5 +1,6 @@
 package com.aistudio.aceinjector.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.TrafficStats
@@ -7,6 +8,8 @@ import android.net.Uri
 import android.os.Process
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.aistudio.aceinjector.ads.AdRuntimeState
+import com.aistudio.aceinjector.ads.UnityAdsManager
 import com.aistudio.aceinjector.data.core.HostProbe
 import com.aistudio.aceinjector.data.core.NetworkInspector
 import com.aistudio.aceinjector.data.core.V2RayLinkParser
@@ -84,7 +87,10 @@ data class AceUiState(
     val hostChecking: Boolean = false,
     val chatMessages: List<ChatMessage> = emptyList(),
     val chatStreaming: Boolean = false,
-    val supabaseConfigured: Boolean = false
+    val supabaseConfigured: Boolean = false,
+    val adState: AdRuntimeState = AdRuntimeState(),
+    val showAdConsentDialog: Boolean = false,
+    val rewardedCooldownRemainingSec: Int = 0
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,14 +118,17 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     val toast: SharedFlow<String> = _toast.asSharedFlow()
 
     private var sessionJob: Job? = null
-    private var warned15 = false
+    private var cooldownJob: Job? = null
     private var warned5 = false
+    private var warned2 = false
     private var sessionStartMs = 0L
     private var sessionRxBase = 0L
     private var sessionTxBase = 0L
 
     init {
-        addLog(LogLevel.INFO, "ACE Injector v14 initialized (Compose rewrite)")
+        prefs.migrateFreeLimitIfNeeded()
+        _state.update { it.copy(settings = prefs.loadSettings()) }
+        addLog(LogLevel.INFO, "ACE Injector v14 initialized")
         if (!supabase.isConfigured) {
             addLog(LogLevel.WARNING, "Supabase keys not set in Secrets — online sync disabled")
         }
@@ -128,6 +137,108 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(servers = cached, serversOffline = true) }
         }
         refreshNetwork()
+        viewModelScope.launch {
+            UnityAdsManager.state.collect { ads ->
+                _state.update { it.copy(adState = ads) }
+            }
+        }
+        val initialSettings = _state.value.settings
+        val initialAccount = _state.value.account
+        if (initialSettings.onboarded && !initialAccount.isPremium) {
+            if (initialSettings.adConsentDecided) {
+                UnityAdsManager.initialize(getApplication(), initialSettings.adConsentGranted) { msg ->
+                    addLog(LogLevel.INFO, msg)
+                }
+            } else {
+                _state.update { it.copy(showAdConsentDialog = true) }
+            }
+        }
+        startCooldownTickerIfNeeded()
+    }
+
+    private fun startCooldownTickerIfNeeded() {
+        cooldownJob?.cancel()
+        val until = prefs.loadSettings().rewardedCooldownUntilMs
+        if (until <= System.currentTimeMillis()) {
+            _state.update { it.copy(rewardedCooldownRemainingSec = 0) }
+            return
+        }
+        cooldownJob = viewModelScope.launch {
+            while (true) {
+                val remMs = until - System.currentTimeMillis()
+                if (remMs <= 0L) {
+                    _state.update { it.copy(rewardedCooldownRemainingSec = 0) }
+                    break
+                }
+                val remSec = ((remMs + 999L) / 1000L).toInt()
+                _state.update { it.copy(rewardedCooldownRemainingSec = remSec) }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun triggerRewardedCooldown() {
+        val until = System.currentTimeMillis() + AppSettingsSnapshot.AD_COOLDOWN_MS
+        prefs.update { putLong("rewarded_cooldown_until_ms", until) }
+        syncPrefsState()
+        startCooldownTickerIfNeeded()
+    }
+
+    fun openAdConsentDialog() {
+        _state.update { it.copy(showAdConsentDialog = true) }
+    }
+
+    fun saveAdConsent(granted: Boolean) {
+        prefs.update {
+            putBoolean("ad_consent_decided", true)
+            putBoolean("ad_consent_granted", granted)
+        }
+        _state.update { it.copy(showAdConsentDialog = false) }
+        syncPrefsState()
+        UnityAdsManager.initialize(getApplication(), granted) { msg ->
+            addLog(LogLevel.INFO, msg)
+        }
+        emitToast(if (granted) "Personalized ads enabled" else "Contextual ads enabled")
+    }
+
+    fun showRewardedAd(activity: Activity) {
+        if (_state.value.account.isPremium) {
+            emitToast("ACE Premium already includes unlimited time.")
+            return
+        }
+        val remSec = _state.value.rewardedCooldownRemainingSec
+        if (remSec > 0) {
+            emitToast("Please wait ${remSec}s before watching another ad.")
+            return
+        }
+        if (!_state.value.adState.initialized) {
+            if (!_state.value.settings.adConsentDecided) {
+                _state.update { it.copy(showAdConsentDialog = true) }
+                return
+            }
+            UnityAdsManager.initialize(getApplication(), _state.value.settings.adConsentGranted) { msg ->
+                addLog(LogLevel.INFO, msg)
+            }
+        }
+        UnityAdsManager.showRewarded(
+            activity = activity,
+            onRewardEarned = {
+                val next = _state.value.settings.remainingFreeMs + AppSettingsSnapshot.REWARD_MS
+                prefs.update { putLong("remaining_free_ms", next) }
+                warned5 = false
+                warned2 = false
+                syncPrefsState()
+                addLog(LogLevel.SUCCESS, "Rewarded video completed: +30 minutes added")
+                emitToast("+30 minutes of free VPN time added!")
+            },
+            onAdClosed = {
+                triggerRewardedCooldown()
+            },
+            onMessage = { msg ->
+                addLog(LogLevel.INFO, msg)
+                emitToast(msg)
+            }
+        )
     }
 
     fun emitToast(message: String) {
@@ -145,6 +256,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             if (asGuest) putBoolean("is_guest", true)
         }
         syncPrefsState()
+        if (!_state.value.account.isPremium && !_state.value.settings.adConsentDecided) {
+            _state.update { it.copy(showAdConsentDialog = true) }
+        }
     }
 
     fun syncPrefsState() {
@@ -226,7 +340,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                     traffic = TrafficState()
                 )
             }
-            addLog(LogLevel.SUCCESS, "Session active (no-core build — attach native libv2ray/SSH binaries for packet routing)")
+            addLog(LogLevel.SUCCESS, "Session active (${st.settings.tunnelMethod.title})")
             emitToast("Session started (${st.settings.tunnelMethod.shortLabel})")
 
             while (true) {
@@ -271,13 +385,13 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     private fun checkTimeAlerts(remainingMs: Long) {
         val ctx = getApplication<Application>()
         if (remainingMs <= 0L) {
-            NotificationHelper.postAlert(ctx, 3001, "Free time finished", "Your free connection time is used up.")
+            NotificationHelper.postAlert(ctx, 3001, "Free time finished", "Watch a short video or upgrade to stay connected.")
+        } else if (remainingMs <= 2L * 60_000L && !warned2) {
+            warned2 = true
+            NotificationHelper.postAlert(ctx, 3002, "2 minutes of free time left", "Watch a video for +30 minutes or upgrade.")
         } else if (remainingMs <= 5L * 60_000L && !warned5) {
             warned5 = true
-            NotificationHelper.postAlert(ctx, 3002, "5 minutes of free time left", "Watch an ad or upgrade to stay connected.")
-        } else if (remainingMs <= 15L * 60_000L && !warned15) {
-            warned15 = true
-            NotificationHelper.postAlert(ctx, 3003, "15 minutes of free time left", "ACE Premium removes the timer.")
+            NotificationHelper.postAlert(ctx, 3003, "5 minutes of free time left", "ACE Premium removes the free timer.")
         }
     }
 
@@ -464,10 +578,16 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importV2RayText(rawText: String): String {
-        val links = V2RayLinkParser.linksFromSubscription(rawText)
+        val trimmed = rawText.trim()
+        if (trimmed.startsWith("{")) {
+            val res = prefs.importConfigJson(trimmed)
+            syncPrefsState()
+            return res.fold({ "Imported $it" }, { it.message ?: "Invalid JSON config" })
+        }
+        val links = V2RayLinkParser.linksFromSubscription(trimmed)
         if (links.isEmpty()) {
             return runCatching {
-                val p = V2RayLinkParser.parse(rawText)
+                val p = V2RayLinkParser.parse(trimmed)
                 saveV2RayProfile(p)
                 "Imported 1 profile (${p.badge})"
             }.getOrElse { it.message ?: "No valid share links found" }
@@ -495,8 +615,12 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- ASPIRE AI ----
+    // ---- ASPIRE AI (Premium feature) ----
     fun sendChat(prompt: String) {
+        if (!_state.value.account.isPremium) {
+            emitToast("ASPIRE AI requires ACE Premium.")
+            return
+        }
         val trimmed = prompt.trim()
         if (trimmed.isBlank() || _state.value.chatStreaming) return
         val userMsg = ChatMessage(isUser = true, text = trimmed)
@@ -547,6 +671,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyDns(primary: String, secondary: String) {
+        if (!_state.value.account.isPremium) {
+            emitToast("Custom DNS presets require ACE Premium.")
+            return
+        }
         prefs.update {
             putString("dns_primary", primary.trim())
             putString("dns_secondary", secondary.trim())
@@ -689,39 +817,66 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Appearance & Settings ----
+    // ---- Appearance & Settings (Premium gates enforced) ----
+    private fun requirePremium(featureName: String): Boolean {
+        if (_state.value.account.isPremium) return true
+        emitToast("$featureName is an ACE Premium feature.")
+        return false
+    }
+
     fun setNightMode(option: NightModeOption) {
         prefs.update { putString("mode_night", option.key) }
         syncPrefsState()
     }
 
     fun setAmoled(enabled: Boolean) {
+        if (enabled && !requirePremium("AMOLED pure black theme")) return
         prefs.update { putBoolean("theme_amoled", enabled) }
         syncPrefsState()
     }
 
     fun setAccent(option: AccentOption) {
+        if (option != AccentOption.DEFAULT && !requirePremium("Custom accent colors")) return
         prefs.update { putInt("theme_accent_index", option.index) }
         syncPrefsState()
     }
 
     fun setFont(option: AppFontOption) {
+        if (option != AppFontOption.DEFAULT && !requirePremium("Custom app fonts")) return
         prefs.update { putString("app_font", option.key) }
         syncPrefsState()
     }
 
     fun setNotifSound(key: String) {
+        if (key != "chime" && !requirePremium("Custom notification sounds")) return
         prefs.update { putString("notif_sound", key) }
         syncPrefsState()
         NotificationHelper.previewSound(getApplication(), key)
     }
 
+    private val premiumBoolKeys = setOf(
+        "udp_forward", "dns_forward", "data_compression", "auto_ping",
+        "kill_switch", "auto_reconnect", "auto_connect_launch", "network_auto_pick",
+        "app_lock", "hide_recents"
+    )
+
     fun updateBoolPref(key: String, value: Boolean) {
+        if (key in premiumBoolKeys && value && !requirePremium("This advanced setting")) return
         prefs.update { putBoolean(key, value) }
         syncPrefsState()
     }
 
     fun updateIntPref(key: String, value: Int) {
+        val isPrem = _state.value.account.isPremium
+        if (key == "retry_count" && value > 3 && !isPrem) {
+            emitToast("Free plan supports up to 3 retries — upgrade for up to 10.")
+            prefs.update { putInt(key, 3) }
+            syncPrefsState()
+            return
+        }
+        if (key in setOf("buffer_send_kb", "buffer_recv_kb", "daily_alert_mb", "monthly_alert_gb") && !requirePremium("Advanced tuning & alerts")) {
+            return
+        }
         prefs.update { putInt(key, value) }
         syncPrefsState()
     }
@@ -732,6 +887,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSplitTunnel(bypass: Boolean, packages: Set<String>) {
+        if (!requirePremium("Split tunneling")) return
         prefs.update {
             putBoolean("split_bypass_mode", bypass)
             putStringSet("split_apps", packages)
@@ -741,6 +897,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addSchedule(schedule: ConnectSchedule) {
+        if (!requirePremium("Scheduled connects")) return
         val list = prefs.loadSchedules().toMutableList()
         if (list.size >= 5) {
             emitToast("You can store up to 5 schedules")
@@ -753,6 +910,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSchedule(id: String, enabled: Boolean) {
+        if (enabled && !requirePremium("Scheduled connects")) return
         val list = prefs.loadSchedules().map { if (it.id == id) it.copy(enabled = enabled) else it }
         prefs.saveSchedules(list)
         syncPrefsState()
@@ -782,12 +940,5 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         prefs.resetDefaults()
         syncPrefsState()
         emitToast("Settings restored to defaults")
-    }
-
-    fun addBonusHourForTesting() {
-        val next = _state.value.settings.remainingFreeMs + AppSettingsSnapshot.HOUR_MS
-        prefs.update { putLong("remaining_free_ms", next) }
-        syncPrefsState()
-        emitToast("+1 hour added")
     }
 }

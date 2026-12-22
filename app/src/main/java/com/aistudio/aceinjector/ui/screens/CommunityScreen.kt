@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +55,7 @@ import com.aistudio.aceinjector.ui.AceViewModel
 import com.aistudio.aceinjector.ui.components.AceCard
 import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceEmptyState
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.theme.AceAvatarPalette
 import com.aistudio.aceinjector.ui.theme.AceGold
@@ -160,8 +161,9 @@ fun CommunityScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(state.communityPosts, key = { it.id }) { post ->
+                    itemsIndexed(state.communityPosts, key = { _, p -> p.id }) { idx, post ->
                         val avatarColor = AceAvatarPalette[(post.username.hashCode().let { if (it < 0) -it else it }) % AceAvatarPalette.size]
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         AceCard(modifier = Modifier.testTag("community_post_card")) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -274,6 +276,13 @@ fun CommunityScreen(
                                     Text("${post.notHelpfulCount}")
                                 }
                             }
+                        }
+                        if (!state.account.isPremium && (idx == 1 || (idx > 1 && (idx - 1) % 4 == 0))) {
+                            AceInlineBannerCard(
+                                isPremium = state.account.isPremium,
+                                adsInitialized = state.adState.initialized
+                            )
+                        }
                         }
                     }
                 }

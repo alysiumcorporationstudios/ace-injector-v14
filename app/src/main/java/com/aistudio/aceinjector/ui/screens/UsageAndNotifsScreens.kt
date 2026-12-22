@@ -69,6 +69,7 @@ import com.aistudio.aceinjector.ui.components.AceCard
 import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceEmptyState
 import com.aistudio.aceinjector.ui.components.AceHeroCard
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
 import com.aistudio.aceinjector.ui.theme.AceChartBaseline
@@ -220,6 +221,13 @@ fun DataUsageScreen(
                             )
                         }
                     }
+                }
+
+                item {
+                    AceInlineBannerCard(
+                        isPremium = state.account.isPremium,
+                        adsInitialized = state.adState.initialized
+                    )
                 }
 
                 item {
@@ -503,6 +511,12 @@ fun NotificationsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item {
+                        AceInlineBannerCard(
+                            isPremium = state.account.isPremium,
+                            adsInitialized = state.adState.initialized
+                        )
+                    }
                     items(state.notifications.sortedByDescending { it.createdAtMs }, key = { it.id }) { item ->
                         val typeColor = when (item.type.lowercase()) {
                             "account" -> AceTypeAccount

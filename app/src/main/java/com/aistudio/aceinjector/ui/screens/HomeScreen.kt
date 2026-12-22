@@ -89,6 +89,8 @@ import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceEmptyState
 import com.aistudio.aceinjector.ui.components.AceFeatureIcon
 import com.aistudio.aceinjector.ui.components.AceHeroCard
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
+import com.aistudio.aceinjector.ui.components.RewardedBoostCard
 import com.aistudio.aceinjector.ui.components.StatusDot
 import com.aistudio.aceinjector.ui.theme.AceBlue
 import com.aistudio.aceinjector.ui.theme.AceGold
@@ -305,21 +307,24 @@ fun HomeScreen(
             }
         }
 
-        // Free-time Chip (hidden for Premium)
+        // Free-time & optional rewarded video boost
         if (!state.account.isPremium) {
-            AceCard(onClick = onOpenPremium) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Schedule, contentDescription = "Free plan timer", tint = AceGold, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Free time remaining: ${NetworkInspector.formatRemainingHours(state.settings.remainingFreeMs)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    AceChip(label = "FREE PLAN", color = AceOnGold, containerColor = AceGold)
-                }
-            }
+            RewardedBoostCard(
+                adState = state.adState,
+                remainingFreeMs = state.settings.remainingFreeMs,
+                cooldownRemainingSec = state.rewardedCooldownRemainingSec,
+                isPremium = state.account.isPremium,
+                onWatchAd = {
+                    val act = context as? Activity
+                    if (act != null) viewModel.showRewardedAd(act)
+                    else viewModel.emitToast("Unable to launch video ad right now")
+                },
+                onUpgrade = onOpenPremium
+            )
+            AceInlineBannerCard(
+                isPremium = state.account.isPremium,
+                adsInitialized = state.adState.initialized
+            )
         }
 
         // Server Picker Card

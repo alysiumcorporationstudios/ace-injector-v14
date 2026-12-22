@@ -74,6 +74,7 @@ import com.aistudio.aceinjector.ui.AceViewModel
 import com.aistudio.aceinjector.ui.components.AceCard
 import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceEmptyState
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.theme.AceBlue
 import com.aistudio.aceinjector.ui.theme.AceGold
@@ -155,6 +156,12 @@ fun V2RayProfilesScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item {
+                    AceInlineBannerCard(
+                        isPremium = state.account.isPremium,
+                        adsInitialized = state.adState.initialized
+                    )
+                }
                 if (state.v2rayProfiles.isEmpty()) {
                     item {
                         AceEmptyState(
@@ -328,7 +335,7 @@ fun V2RayProfilesScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Paste one or more trojan://, vless://, vmess://, ss:// links or a base64-encoded subscription.",
+                        "Paste trojan://, vless://, vmess://, ss:// links, a base64 subscription, or raw Xray / .acei JSON.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

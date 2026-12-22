@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,19 +65,50 @@ import com.aistudio.aceinjector.ui.AceViewModel
 import com.aistudio.aceinjector.ui.components.AceCard
 import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceEmptyState
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
+import com.aistudio.aceinjector.ui.theme.AceGold
+import com.aistudio.aceinjector.ui.theme.AceOnGold
 import com.aistudio.aceinjector.ui.theme.LocalAceColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
+private fun PremiumRequiredBanner(
+    featureName: String,
+    onUpgrade: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AceCard(modifier = modifier, onClick = onUpgrade) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Filled.Star, contentDescription = null, tint = AceGold)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("$featureName requires ACE Premium", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Upgrade to unlock editing and saving these settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+        }
+    }
+}
+
+@Composable
 fun SplitTunnelScreen(
     state: AceUiState,
     viewModel: AceViewModel,
+    onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val isPremium = state.account.isPremium
     var query by remember { mutableStateOf("") }
     var bypassMode by remember(state.settings.splitBypassMode) { mutableStateOf(state.settings.splitBypassMode) }
     var selected by remember(state.settings.splitApps) { mutableStateOf(state.settings.splitApps) }
@@ -108,17 +140,25 @@ fun SplitTunnelScreen(
                 trailing = {
                     Button(
                         onClick = {
-                            viewModel.updateSplitTunnel(bypassMode, selected)
-                            onBack()
+                            if (isPremium) {
+                                viewModel.updateSplitTunnel(bypassMode, selected)
+                                onBack()
+                            } else {
+                                onOpenPremium()
+                            }
                         },
+                        enabled = isPremium,
                         modifier = Modifier.testTag("save_split_tunnel_button")
                     ) { Text("Save") }
                 }
             )
             Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isPremium) {
+                    PremiumRequiredBanner("Split Tunneling", onOpenPremium)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = bypassMode, onClick = { bypassMode = true }, label = { Text("Bypass selected") })
-                    FilterChip(selected = !bypassMode, onClick = { bypassMode = false }, label = { Text("Only selected") })
+                    FilterChip(selected = bypassMode, onClick = { bypassMode = true }, enabled = isPremium, label = { Text("Bypass selected") })
+                    FilterChip(selected = !bypassMode, onClick = { bypassMode = false }, enabled = isPremium, label = { Text("Only selected") })
                 }
                 OutlinedTextField(
                     value = query,
@@ -143,14 +183,16 @@ fun SplitTunnelScreen(
                         val checked = pkg in selected
                         AceCard(
                             onClick = {
-                                selected = if (checked) selected - pkg else selected + pkg
+                                if (isPremium) selected = if (checked) selected - pkg else selected + pkg
+                                else viewModel.emitToast("Split tunneling is an ACE Premium feature.")
                             }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Checkbox(
                                     checked = checked,
+                                    enabled = isPremium,
                                     onCheckedChange = {
-                                        selected = if (it) selected + pkg else selected - pkg
+                                        if (isPremium) selected = if (it) selected + pkg else selected - pkg
                                     }
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -171,8 +213,10 @@ fun SplitTunnelScreen(
 fun DnsPresetsScreen(
     state: AceUiState,
     viewModel: AceViewModel,
+    onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    val isPremium = state.account.isPremium
     var primary by remember { mutableStateOf(state.settings.dnsPrimary) }
     var secondary by remember { mutableStateOf(state.settings.dnsSecondary) }
 
@@ -209,6 +253,9 @@ fun DnsPresetsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!isPremium) {
+                    item { PremiumRequiredBanner("Custom DNS Presets", onOpenPremium) }
+                }
                 item {
                     AceCard {
                         Text("Custom DNS", style = MaterialTheme.typography.titleMedium)
@@ -217,6 +264,7 @@ fun DnsPresetsScreen(
                             OutlinedTextField(
                                 value = primary,
                                 onValueChange = { primary = it },
+                                enabled = isPremium,
                                 label = { Text("Primary IPv4") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -224,6 +272,7 @@ fun DnsPresetsScreen(
                             OutlinedTextField(
                                 value = secondary,
                                 onValueChange = { secondary = it },
+                                enabled = isPremium,
                                 label = { Text("Secondary IPv4") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -240,9 +289,17 @@ fun DnsPresetsScreen(
                                     viewModel.applyDns(primary, secondary)
                                 }
                             },
+                            enabled = isPremium,
                             modifier = Modifier.fillMaxWidth().testTag("apply_custom_dns_button")
                         ) { Text("Apply DNS") }
                     }
+                }
+
+                item {
+                    AceInlineBannerCard(
+                        isPremium = state.account.isPremium,
+                        adsInitialized = state.adState.initialized
+                    )
                 }
 
                 item { AceSectionLabel("Built-in Presets") }
@@ -307,17 +364,22 @@ fun DnsPresetsScreen(
 fun ScheduleScreen(
     state: AceUiState,
     viewModel: AceViewModel,
+    onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    val isPremium = state.account.isPremium
     var showAdd by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showAdd = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                onClick = {
+                    if (isPremium) showAdd = true
+                    else viewModel.emitToast("Scheduled connects require ACE Premium.")
+                },
+                containerColor = if (isPremium) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = if (isPremium) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("add_schedule_fab")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "Add schedule")
@@ -335,6 +397,9 @@ fun ScheduleScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!isPremium) {
+                    item { PremiumRequiredBanner("Scheduled Connects", onOpenPremium) }
+                }
                 if (state.schedules.isEmpty()) {
                     item {
                         AceEmptyState(
@@ -444,9 +509,11 @@ fun ScheduleScreen(
 fun DataAlertsScreen(
     state: AceUiState,
     viewModel: AceViewModel,
+    onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val s = state.settings
+    val isPremium = state.account.isPremium
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             AceScreenHeader(
@@ -458,6 +525,9 @@ fun DataAlertsScreen(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!isPremium) {
+                    PremiumRequiredBanner("Data Alerts", onOpenPremium)
+                }
                 AceCard {
                     Text(
                         "Daily alert: ${if (s.dailyAlertMb == 0) "Off" else "${s.dailyAlertMb} MB"}",
@@ -467,7 +537,8 @@ fun DataAlertsScreen(
                     Slider(
                         value = s.dailyAlertMb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("daily_alert_mb", (it.toInt() / 64) * 64) },
-                        valueRange = 0f..2048f
+                        valueRange = 0f..2048f,
+                        enabled = isPremium
                     )
                     Text(
                         "0 disables daily warnings. Max 2048 MB.",
@@ -484,7 +555,8 @@ fun DataAlertsScreen(
                     Slider(
                         value = s.monthlyAlertGb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("monthly_alert_gb", it.toInt()) },
-                        valueRange = 0f..100f
+                        valueRange = 0f..100f,
+                        enabled = isPremium
                     )
                     Text(
                         "Displays a progress cap on the Data Usage screen.",
@@ -501,10 +573,12 @@ fun DataAlertsScreen(
 fun AppLockScreen(
     state: AceUiState,
     viewModel: AceViewModel,
+    onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val ace = LocalAceColors.current
+    val isPremium = state.account.isPremium
     val bioReady = remember {
         val bm = BiometricManager.from(context)
         bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
@@ -524,6 +598,9 @@ fun AppLockScreen(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!isPremium) {
+                    PremiumRequiredBanner("App Lock & Privacy", onOpenPremium)
+                }
                 AceCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -541,7 +618,7 @@ fun AppLockScreen(
                         }
                         Switch(
                             checked = state.settings.appLockEnabled,
-                            onCheckedChange = { viewModel.updateBoolPref("app_lock_enabled", it) },
+                            onCheckedChange = { viewModel.updateBoolPref("app_lock", it) },
                             enabled = bioReady || keyguardSecure || state.settings.appLockEnabled
                         )
                     }
@@ -592,7 +669,7 @@ fun AboutSecurityScreen(
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             AceScreenHeader(
                 title = "About & Security",
-                subtitle = "ACE Injector v14.0 (Compose)",
+                subtitle = "ACE Injector v14.0",
                 onBack = onBack,
                 trailing = {
                     IconButton(onClick = { report = SecurityChecker.runChecks(context) }) {
@@ -609,7 +686,7 @@ fun AboutSecurityScreen(
                     AceCard {
                         Text("ACE Injector v14", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "Rewritten in Kotlin, Jetpack Compose & Material 3. No-core build — attach native Xray/SSH/Hysteria2 binaries inside AceVpnService for packet routing.",
+                            "Multi-protocol tunnel client with encrypted profile vault, live diagnostics, and adaptive controls.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

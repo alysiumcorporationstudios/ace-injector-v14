@@ -55,7 +55,7 @@ data class AppSettingsSnapshot(
     val appLockEnabled: Boolean = false,
     val networkAutoPick: Boolean = false,
     val monthlyWrapEnabled: Boolean = false,
-    val dataCompression: Boolean = true,
+    val dataCompression: Boolean = false,
     val autoPing: Boolean = false,
     val pingServer: String = "clients3.google.com",
     val pingIntervalSec: Int = 10,
@@ -81,10 +81,15 @@ data class AppSettingsSnapshot(
     val monthlyAlertGb: Int = 0,
     val statsOptIn: Boolean = false,
     val favourites: Set<String> = emptySet(),
-    val remainingFreeMs: Long = FREE_LIMIT_MS
+    val remainingFreeMs: Long = FREE_LIMIT_MS,
+    val adConsentDecided: Boolean = false,
+    val adConsentGranted: Boolean = false,
+    val rewardedCooldownUntilMs: Long = 0L
 ) {
     companion object {
-        const val FREE_LIMIT_MS = 3L * 60L * 60L * 1000L
+        const val FREE_LIMIT_MS = 10L * 60L * 1000L
+        const val REWARD_MS = 30L * 60L * 1000L
+        const val AD_COOLDOWN_MS = 30L * 1000L
         const val HOUR_MS = 60L * 60L * 1000L
     }
 }
@@ -130,7 +135,7 @@ class AcePreferences(context: Context) {
         appLockEnabled = prefs.getBoolean("app_lock", false),
         networkAutoPick = prefs.getBoolean("network_auto_pick", false),
         monthlyWrapEnabled = prefs.getBoolean("monthly_wrap_enabled", false),
-        dataCompression = prefs.getBoolean("data_compression", true),
+        dataCompression = prefs.getBoolean("data_compression", false),
         autoPing = prefs.getBoolean("auto_ping", false),
         pingServer = prefs.getString("ping_server", "clients3.google.com").orEmpty(),
         pingIntervalSec = prefs.getInt("ping_interval", 10),
@@ -156,8 +161,22 @@ class AcePreferences(context: Context) {
         monthlyAlertGb = prefs.getInt("monthly_alert_gb", 0),
         statsOptIn = prefs.getBoolean("stats_opt_in", false),
         favourites = prefs.getStringSet("fav_servers", emptySet())?.toSet().orEmpty(),
-        remainingFreeMs = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
+        remainingFreeMs = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS),
+        adConsentDecided = prefs.getBoolean("ad_consent_decided", false),
+        adConsentGranted = prefs.getBoolean("ad_consent_granted", false),
+        rewardedCooldownUntilMs = prefs.getLong("rewarded_cooldown_until_ms", 0L)
     )
+
+    fun migrateFreeLimitIfNeeded() {
+        if (!prefs.getBoolean("free_limit_10m_migrated", false)) {
+            val current = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
+            val clamped = current.coerceAtMost(AppSettingsSnapshot.FREE_LIMIT_MS)
+            update {
+                putLong("remaining_free_ms", clamped)
+                putBoolean("free_limit_10m_migrated", true)
+            }
+        }
+    }
 
     fun update(block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(block).apply()
@@ -191,9 +210,16 @@ class AcePreferences(context: Context) {
     fun resetDefaults() {
         val onboarded = prefs.getBoolean("onboarded", true)
         val remaining = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
+        val consentDecided = prefs.getBoolean("ad_consent_decided", false)
+        val consentGranted = prefs.getBoolean("ad_consent_granted", false)
+        val cooldown = prefs.getLong("rewarded_cooldown_until_ms", 0L)
         prefs.edit().clear()
             .putBoolean("onboarded", onboarded)
             .putLong("remaining_free_ms", remaining)
+            .putBoolean("ad_consent_decided", consentDecided)
+            .putBoolean("ad_consent_granted", consentGranted)
+            .putLong("rewarded_cooldown_until_ms", cooldown)
+            .putBoolean("free_limit_10m_migrated", true)
             .apply()
     }
 
@@ -337,50 +363,86 @@ class AcePreferences(context: Context) {
         update { putStringSet("notif_hidden_ids", hiddenNotifIds() + ids) }
     }
 
-    // ---- Config export/import helper ----
+    // ---- Config export/import helper (.acei & JSON) ----
     fun exportConfigJson(): String {
         val s = loadSettings()
-        return JSONObject().apply {
-            put("app", "ACE Injector")
-            put("version", 14)
-            put("tunnel_method", s.tunnelMethod.id)
-            put("server_name", s.activeServerName)
-            put("ssh_host", s.sshHost)
-            put("ssh_port", s.sshPort)
-            put("ssh_user", s.sshUsername)
-            put("payload", s.payload)
-            put("custom_payload", s.customPayload)
-            put("proxy_host", s.proxyHost)
-            put("proxy_port", s.proxyPort)
-            put("sni_host", s.sniHost)
-            put("message", s.configMessage)
-            put("expires_at", s.configExpiryMs)
-            put("locked", s.configLocked)
-        }.toString(2)
+        val activeV2Ray = s.activeV2RayId.takeIf { it.isNotBlank() }?.let { id ->
+            loadV2RayProfiles().find { it.id == id }
+        }
+        return com.aistudio.aceinjector.data.core.AceConfigCodec.encodeAcei(
+            name = s.activeServerName.ifBlank { s.tunnelMethod.shortLabel },
+            tunnelMethod = s.tunnelMethod,
+            sshHost = s.sshHost,
+            sshPort = s.sshPort,
+            sshUser = s.sshUsername,
+            sshPass = s.sshPassword,
+            payload = s.payload,
+            customPayload = s.customPayload,
+            proxyHost = s.proxyHost,
+            proxyPort = s.proxyPort,
+            sniHost = s.sniHost,
+            udpgwAddr = s.udpgwAddr,
+            hy2Endpoint = s.hy2Endpoint,
+            slowDnsServer = s.slowDnsServer,
+            slowDnsPubKey = s.slowDnsPubKey,
+            slowDnsNs = s.slowDnsNs,
+            message = s.configMessage,
+            expiresAtMs = s.configExpiryMs,
+            locked = s.configLocked,
+            v2rayProfile = activeV2Ray
+        )
     }
 
-    fun importConfigJson(raw: String): Result<String> = runCatching {
-        val o = JSONObject(raw)
-        val expiry = o.optLong("expires_at", 0L)
-        if (expiry > 0L && expiry <= System.currentTimeMillis()) {
-            error("This configuration file has expired.")
+    fun importConfigJson(raw: String): Result<String> {
+        return com.aistudio.aceinjector.data.core.AceConfigCodec.decode(raw).map { parsed ->
+            when (parsed) {
+                is com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload.TunnelConfig -> {
+                    update {
+                        putInt("tunnel_method", parsed.tunnelMethod)
+                        putString("current_server_name", parsed.name)
+                        putString("ssh_host", parsed.sshHost)
+                        putInt("ssh_port", parsed.sshPort)
+                        putString("ssh_user", parsed.sshUser)
+                        if (parsed.sshPass.isNotBlank()) {
+                            putString("ssh_pass_enc", KeystoreCrypto.encrypt(parsed.sshPass))
+                        }
+                        putString("payload", parsed.payload)
+                        putBoolean("custom_payload", parsed.customPayload)
+                        putString("proxy_host", parsed.proxyHost)
+                        putInt("proxy_port", parsed.proxyPort)
+                        putString("sni_host", parsed.sniHost)
+                        putString("udpgw_addr", parsed.udpgwAddr)
+                        putString("hy2_endpoint", parsed.hy2Endpoint)
+                        putString("slowdns_server", parsed.slowDnsServer)
+                        putString("slowdns_pubkey", parsed.slowDnsPubKey)
+                        putString("slowdns_ns", parsed.slowDnsNs)
+                        putString("config_msg", parsed.message)
+                        putLong("config_expiry_ms", parsed.expiresAtMs)
+                        putBoolean("config_locked", parsed.locked)
+                    }
+                    parsed.name
+                }
+                is com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload.V2RayBundle -> {
+                    val existing = loadV2RayProfiles().toMutableList()
+                    parsed.profiles.forEach { profile ->
+                        val idx = existing.indexOfFirst { it.id == profile.id }
+                        if (idx >= 0) existing[idx] = profile else existing.add(0, profile)
+                    }
+                    saveV2RayProfiles(existing)
+                    val first = parsed.profiles.first()
+                    update {
+                        putString("active_v2ray_id", first.id)
+                        putString("current_server_name", first.name.ifBlank { first.badge })
+                        putInt("tunnel_method", TunnelMethod.V2RAY.id)
+                    }
+                    if (parsed.profiles.size == 1) {
+                        "V2Ray profile: ${first.name.ifBlank { first.badge }}"
+                    } else {
+                        "${parsed.profiles.size} V2Ray profiles"
+                    }
+                }
+            }
         }
-        update {
-            putInt("tunnel_method", o.optInt("tunnel_method", 0))
-            putString("current_server_name", o.optString("server_name", "Imported Config"))
-            putString("ssh_host", o.optString("ssh_host", ""))
-            putInt("ssh_port", o.optInt("ssh_port", 22))
-            putString("ssh_user", o.optString("ssh_user", ""))
-            putString("payload", o.optString("payload", ""))
-            putBoolean("custom_payload", o.optBoolean("custom_payload", false))
-            putString("proxy_host", o.optString("proxy_host", ""))
-            putInt("proxy_port", o.optInt("proxy_port", 8080))
-            putString("sni_host", o.optString("sni_host", ""))
-            putString("config_msg", o.optString("message", ""))
-            putLong("config_expiry_ms", expiry)
-            putBoolean("config_locked", o.optBoolean("locked", false))
-        }
-        o.optString("server_name", "Imported Config")
     }
 }
 

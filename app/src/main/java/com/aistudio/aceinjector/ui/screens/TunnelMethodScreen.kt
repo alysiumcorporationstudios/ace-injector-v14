@@ -30,6 +30,7 @@ import com.aistudio.aceinjector.data.model.TunnelMethod
 import com.aistudio.aceinjector.ui.AceUiState
 import com.aistudio.aceinjector.ui.AceViewModel
 import com.aistudio.aceinjector.ui.components.AceCard
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
 
@@ -77,6 +78,11 @@ fun TunnelMethodScreen(
                     }
                 }
             }
+
+            AceInlineBannerCard(
+                isPremium = state.account.isPremium,
+                adsInitialized = state.adState.initialized
+            )
 
             if (selected == TunnelMethod.SSH_SNI || selected == TunnelMethod.SSL_TLS || selected == TunnelMethod.SSL_PAYLOAD) {
                 AceSectionLabel("SNI Host")

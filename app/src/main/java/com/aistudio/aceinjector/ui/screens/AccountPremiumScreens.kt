@@ -69,6 +69,7 @@ import com.aistudio.aceinjector.ui.components.AceCard
 import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceFeatureIcon
 import com.aistudio.aceinjector.ui.components.AceHeroCard
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
 import com.aistudio.aceinjector.ui.components.PremiumStarBadge
@@ -209,6 +210,13 @@ fun AccountScreen(
                             }
                         }
                     }
+                }
+
+                item {
+                    AceInlineBannerCard(
+                        isPremium = state.account.isPremium,
+                        adsInitialized = state.adState.initialized
+                    )
                 }
 
                 item { AceSectionLabel("Subscription & Codes") }
@@ -408,7 +416,7 @@ fun PremiumScreen(
 ) {
     val context = LocalContext.current
     val perks = listOf(
-        Triple(Icons.Filled.Timer, "Unlimited Time", "Remove the 3-hour free session countdown."),
+        Triple(Icons.Filled.Timer, "Unlimited Time", "Remove the 10-minute free session countdown."),
         Triple(Icons.Filled.Block, "Ad-Free Experience", "No launch or banner interruptions."),
         Triple(Icons.Filled.Tune, "Advanced Settings", "Full SSH, buffer, DNS, and routing controls."),
         Triple(Icons.Filled.AutoAwesome, "ASPIRE AI Assistant", "Unlimited payload and HTTP diagnostics."),

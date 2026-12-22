@@ -85,7 +85,7 @@ object V2RayLinkParser {
             grpcMode = q["mode"] ?: "gun",
             tcpHeaderType = q["headertype"] ?: q["headerType"] ?: "none",
             security = sec,
-            sni = q["sni"] ?: q["peer"].orEmpty(),
+            sni = q["sni"] ?: q["peer"] ?: q["host"].orEmpty(),
             allowInsecure = q["allowinsecure"] == "1" || q["allowinsecure"] == "true" || q["insecure"] == "1",
             alpn = q["alpn"].orEmpty(),
             fingerprint = q["fp"].orEmpty(),
@@ -94,6 +94,93 @@ object V2RayLinkParser {
             spx = q["spx"].orEmpty(),
             encryption = q["encryption"].orEmpty(),
             flow = q["flow"].orEmpty()
+        )
+    }
+
+    /**
+     * Parses a raw Xray/V2Ray JSON configuration containing `outbounds` into
+     * an editable V2RayProfile while preserving the original JSON text.
+     */
+    fun parseXrayJson(rawJson: String, nameHint: String = "Imported Xray JSON"): V2RayProfile {
+        val root = JSONObject(rawJson)
+        val outbounds = root.optJSONArray("outbounds")
+            ?: throw LinkException("Missing 'outbounds' array in Xray JSON")
+        var proxy: JSONObject? = null
+        for (i in 0 until outbounds.length()) {
+            val o = outbounds.optJSONObject(i) ?: continue
+            val proto = o.optString("protocol", "").lowercase()
+            if (proto in listOf("vless", "vmess", "trojan", "shadowsocks")) {
+                proxy = o
+                break
+            }
+        }
+        val ob = proxy ?: throw LinkException("No supported proxy outbound found (vless, vmess, trojan, shadowsocks)")
+        val proto = ob.optString("protocol", V2RayProfile.PROTOCOL_VLESS).lowercase()
+        val settings = ob.optJSONObject("settings") ?: JSONObject()
+        val stream = ob.optJSONObject("streamSettings") ?: JSONObject()
+
+        var address = ""
+        var port = 443
+        var secret = ""
+        var encryption = ""
+        var flow = ""
+        var alterId = 0
+
+        if (proto == V2RayProfile.PROTOCOL_VLESS || proto == V2RayProfile.PROTOCOL_VMESS) {
+            val vnext = settings.optJSONArray("vnext")?.optJSONObject(0)
+            address = vnext?.optString("address").orEmpty()
+            port = vnext?.optInt("port", 443) ?: 443
+            val user = vnext?.optJSONArray("users")?.optJSONObject(0)
+            secret = user?.optString("id").orEmpty()
+            encryption = user?.optString("encryption", user.optString("security", "")).orEmpty()
+            flow = user?.optString("flow").orEmpty()
+            alterId = user?.optInt("alterId", 0) ?: 0
+        } else {
+            val srv = settings.optJSONArray("servers")?.optJSONObject(0)
+            address = srv?.optString("address").orEmpty()
+            port = srv?.optInt("port", 443) ?: 443
+            secret = srv?.optString("password").orEmpty()
+            encryption = srv?.optString("method").orEmpty()
+        }
+
+        val network = stream.optString("network", "tcp").lowercase()
+        val security = stream.optString("security", "none").lowercase()
+        val tlsObj = stream.optJSONObject("tlsSettings")
+        val realityObj = stream.optJSONObject("realitySettings")
+        val wsObj = stream.optJSONObject("wsSettings")
+        val grpcObj = stream.optJSONObject("grpcSettings")
+        val sni = tlsObj?.optString("serverName")?.takeIf { it.isNotBlank() }
+            ?: realityObj?.optString("serverName").orEmpty()
+        val allowInsecure = tlsObj?.optBoolean("allowInsecure", false) ?: false
+        val fp = tlsObj?.optString("fingerprint")?.takeIf { it.isNotBlank() }
+            ?: realityObj?.optString("fingerprint").orEmpty()
+        val wsHost = wsObj?.optJSONObject("headers")?.optString("Host").orEmpty()
+        val wsPath = wsObj?.optString("path").orEmpty()
+        val grpcService = grpcObj?.optString("serviceName").orEmpty()
+        val muxEnabled = ob.optJSONObject("mux")?.optBoolean("enabled", false) ?: false
+
+        return V2RayProfile(
+            name = nameHint.ifBlank { "${proto.uppercase()} $address:$port" },
+            protocol = proto,
+            address = address,
+            port = port.coerceIn(1, 65535),
+            secret = secret,
+            network = network,
+            wsPath = wsPath,
+            wsHost = wsHost,
+            grpcService = grpcService,
+            security = security,
+            sni = sni,
+            allowInsecure = allowInsecure,
+            fingerprint = fp,
+            pbk = realityObj?.optString("publicKey").orEmpty(),
+            sid = realityObj?.optString("shortId").orEmpty(),
+            spx = realityObj?.optString("spiderX").orEmpty(),
+            encryption = encryption,
+            alterId = alterId,
+            flow = flow,
+            muxEnabled = muxEnabled,
+            configJson = root.toString(2)
         )
     }
 
@@ -359,6 +446,23 @@ object V2RayLinkParser {
                 .put(outbound)
                 .put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
         )
+
+        if (p.bypassLan) {
+            root.put(
+                "routing",
+                JSONObject()
+                    .put("domainStrategy", "IPIfNonMatch")
+                    .put(
+                        "rules",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("type", "field")
+                                .put("ip", JSONArray(listOf("geoip:private")))
+                                .put("outboundTag", "direct")
+                        )
+                    )
+            )
+        }
 
         if (p.dnsServers.isNotBlank()) {
             val servers = p.dnsServers.split(",").map { it.trim() }.filter { it.isNotEmpty() }

@@ -49,6 +49,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aistudio.aceinjector.ui.AceViewModel
+import com.aistudio.aceinjector.ui.components.AdPrivacyConsentDialog
 import com.aistudio.aceinjector.ui.screens.AboutSecurityScreen
 import com.aistudio.aceinjector.ui.screens.AccountScreen
 import com.aistudio.aceinjector.ui.screens.AppLockScreen
@@ -171,6 +172,12 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         snackbarHostState = snackbarHostState
                     )
+                    if (state.showAdConsentDialog && !state.account.isPremium) {
+                        AdPrivacyConsentDialog(
+                            onAcceptPersonalized = { viewModel.saveAdConsent(granted = true) },
+                            onUseContextual = { viewModel.saveAdConsent(granted = false) }
+                        )
+                    }
                 }
             }
         }
@@ -186,6 +193,24 @@ class MainActivity : ComponentActivity() {
         val uri: Uri = intent?.data ?: return
         if (uri.scheme == "aceinjector" && uri.host == "auth") {
             viewModel.handleOAuthCallback(uri)
+            return
+        }
+        if (intent.action == Intent.ACTION_VIEW && (uri.scheme == "content" || uri.scheme == "file")) {
+            val path = uri.lastPathSegment.orEmpty().lowercase()
+            val mime = intent.type.orEmpty().lowercase()
+            if (path.endsWith(".acei") || path.endsWith(".json") || mime.contains("acei") || mime.contains("json")) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }.onSuccess { raw ->
+                    if (raw.isNotBlank()) {
+                        viewModel.importConfigJson(raw)
+                    } else {
+                        viewModel.emitToast("Config file is empty")
+                    }
+                }.onFailure {
+                    viewModel.emitToast("Could not open .acei file")
+                }
+            }
         }
     }
 }
@@ -396,6 +421,7 @@ private fun AceAppShell(
                             SplitTunnelScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenPremium = { navController.navigate(Routes.PREMIUM) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -403,6 +429,7 @@ private fun AceAppShell(
                             DnsPresetsScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenPremium = { navController.navigate(Routes.PREMIUM) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -410,6 +437,7 @@ private fun AceAppShell(
                             ScheduleScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenPremium = { navController.navigate(Routes.PREMIUM) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -417,6 +445,7 @@ private fun AceAppShell(
                             DataAlertsScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenPremium = { navController.navigate(Routes.PREMIUM) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -424,6 +453,7 @@ private fun AceAppShell(
                             AppLockScreen(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenPremium = { navController.navigate(Routes.PREMIUM) },
                                 onBack = { navController.popBackStack() }
                             )
                         }

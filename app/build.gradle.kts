@@ -12,10 +12,11 @@ val envProps = Properties().apply {
     }
 }
 
-fun secretOrEmpty(key: String): String {
+fun secretOrDefault(key: String, default: String = ""): String {
     val fromEnv = System.getenv(key)?.trim()
     if (!fromEnv.isNullOrEmpty()) return fromEnv
-    return envProps.getProperty(key, "").trim().trim('"')
+    val fromFile = envProps.getProperty(key, "").trim().trim('"')
+    return fromFile.ifEmpty { default }
 }
 
 android {
@@ -33,11 +34,17 @@ android {
             useSupportLibrary = true
         }
 
-        buildConfigField("String", "SUPABASE_URL", "\"${secretOrEmpty("SUPABASE_URL").replace("\"", "\\\"")}\"")
-        buildConfigField("String", "SUPABASE_KEY", "\"${secretOrEmpty("SUPABASE_KEY").replace("\"", "\\\"")}\"")
+        val supabaseUrl = secretOrDefault("SUPABASE_URL", "https://oukmmlkobspzmkbjxect.supabase.co").replace("\"", "\\\"")
+        val supabaseKey = secretOrDefault("SUPABASE_KEY", "sb_publishable_urIq5VDcwCsCPsJs33NzpQ_hf0nJT7x").replace("\"", "\\\"")
+        buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"$supabaseKey\"")
         buildConfigField("String", "ASPIRE_AI_URL", "\"https://deepimagix-self-trained2.hf.space/agent/stream\"")
         buildConfigField("String", "POLAR_CHECKOUT_URL", "\"https://buy.polar.sh/polar_cl_SuVck63UilY9gF9GoJDhKGsfVFGRea4in5Khx3TclEf\"")
         buildConfigField("String", "POLAR_PORTAL_URL", "\"https://polar.sh/alysium-corp-studio-za-inc/portal\"")
+        buildConfigField("String", "UNITY_GAME_ID", "\"6143657\"")
+        buildConfigField("String", "UNITY_BANNER_ID", "\"Banner_Android\"")
+        buildConfigField("String", "UNITY_REWARDED_ID", "\"StateCraft\"")
+        buildConfigField("boolean", "UNITY_TEST_MODE", "true")
     }
 
     signingConfigs {
@@ -81,6 +88,7 @@ android {
 }
 
 dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.compose)
@@ -92,6 +100,7 @@ dependencies {
     implementation(libs.androidx.browser)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.unity.ads)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

@@ -69,11 +69,14 @@ import com.aistudio.aceinjector.service.NotificationHelper
 import com.aistudio.aceinjector.ui.AceUiState
 import com.aistudio.aceinjector.ui.AceViewModel
 import com.aistudio.aceinjector.ui.components.AceCard
+import com.aistudio.aceinjector.ui.components.AceChip
 import com.aistudio.aceinjector.ui.components.AceFeatureIcon
+import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
 import com.aistudio.aceinjector.ui.theme.AccentOption
 import com.aistudio.aceinjector.ui.theme.AceGold
+import com.aistudio.aceinjector.ui.theme.AceOnGold
 import com.aistudio.aceinjector.ui.theme.AppFontOption
 import com.aistudio.aceinjector.ui.theme.LocalAceColors
 import com.aistudio.aceinjector.ui.theme.NightModeOption
@@ -94,6 +97,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val ace = LocalAceColors.current
     val s = state.settings
+    val isPremium = state.account.isPremium
     var showSshDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -151,6 +155,7 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     title = "DNS Presets",
                     subtitle = "${s.dnsPrimary} / ${s.dnsSecondary}",
+                    showStar = !isPremium,
                     tag = "settings_dns",
                     onClick = onOpenDnsPresets
                 )
@@ -161,22 +166,23 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     title = "Split Tunneling",
                     subtitle = "${s.splitApps.size} app(s) • ${if (s.splitBypassMode) "Bypass selected" else "Only selected"}",
+                    showStar = !isPremium,
                     tag = "settings_split_tunnel",
                     onClick = onOpenSplitTunnel
                 )
             }
             item {
                 AceCard {
-                    SettingsSwitchRow("UDP forwarding", "Route UDP packets through gateway", s.udpForward) {
+                    SettingsSwitchRow("UDP forwarding", "Route UDP packets through gateway", s.udpForward, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("udp_forward", it)
                     }
-                    SettingsSwitchRow("DNS forwarding", "Forward DNS queries over tunnel", s.dnsForward) {
+                    SettingsSwitchRow("DNS forwarding", "Forward DNS queries over tunnel", s.dnsForward, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("dns_forward", it)
                     }
-                    SettingsSwitchRow("Data compression", "Compress SSH payload stream", s.dataCompression) {
+                    SettingsSwitchRow("Data compression", "Compress SSH payload stream", s.dataCompression, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("data_compression", it)
                     }
-                    SettingsSwitchRow("Auto ping keepalive", "Send periodic keepalive to ${s.pingServer}", s.autoPing) {
+                    SettingsSwitchRow("Auto ping keepalive", "Send periodic keepalive to ${s.pingServer}", s.autoPing, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("auto_ping", it)
                     }
                 }
@@ -185,20 +191,25 @@ fun SettingsScreen(
             item { AceSectionLabel("ACE Features") }
             item {
                 AceCard {
-                    SettingsSwitchRow("Kill switch", "Block leaks if tunnel drops unexpectedly", s.killSwitch) {
+                    SettingsSwitchRow("Kill switch", "Block leaks if tunnel drops unexpectedly", s.killSwitch, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("kill_switch", it)
                     }
-                    SettingsSwitchRow("Auto-reconnect", "Retry connection automatically on drop", s.autoReconnect) {
+                    SettingsSwitchRow("Auto-reconnect", "Retry connection automatically on drop", s.autoReconnect, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("auto_reconnect", it)
                     }
-                    SettingsSwitchRow("Auto-connect on launch", "Start last active tunnel when app opens", s.autoConnectLaunch) {
+                    SettingsSwitchRow("Auto-connect on launch", "Start last active tunnel when app opens", s.autoConnectLaunch, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("auto_connect_launch", it)
                     }
-                    SettingsSwitchRow("Network auto-pick", "Suggest servers for current operator", s.networkAutoPick) {
+                    SettingsSwitchRow("Network auto-pick", "Suggest servers for current operator", s.networkAutoPick, showProBadge = !isPremium) {
                         viewModel.updateBoolPref("network_auto_pick", it)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("Retry attempts: ${s.retryCount}", style = MaterialTheme.typography.labelLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Retry attempts: ${s.retryCount}", style = MaterialTheme.typography.labelLarge)
+                        if (!isPremium) {
+                            AceChip(label = "MAX 3 FREE", color = AceOnGold, containerColor = AceGold)
+                        }
+                    }
                     Slider(
                         value = s.retryCount.toFloat(),
                         onValueChange = { viewModel.updateIntPref("retry_count", it.toInt()) },
@@ -213,6 +224,7 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     title = "Scheduled Connects",
                     subtitle = "${state.schedules.count { it.enabled }} active schedule(s)",
+                    showStar = !isPremium,
                     tag = "settings_schedules",
                     onClick = onOpenSchedule
                 )
@@ -223,6 +235,7 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     title = "Data Alerts",
                     subtitle = "Daily: ${if (s.dailyAlertMb > 0) "${s.dailyAlertMb} MB" else "Off"} • Monthly: ${if (s.monthlyAlertGb > 0) "${s.monthlyAlertGb} GB" else "Off"}",
+                    showStar = !isPremium,
                     tag = "settings_data_alerts",
                     onClick = onOpenDataAlerts
                 )
@@ -233,25 +246,40 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.primary,
                     title = "App Lock & Recents Privacy",
                     subtitle = "Lock: ${if (s.appLockEnabled) "ON" else "OFF"} • Hide recents: ${if (s.hideRecents) "ON" else "OFF"}",
+                    showStar = !isPremium,
                     tag = "settings_app_lock",
                     onClick = onOpenAppLock
                 )
             }
 
+            item {
+                AceInlineBannerCard(
+                    isPremium = state.account.isPremium,
+                    adsInitialized = state.adState.initialized
+                )
+            }
             item { AceSectionLabel("Performance & Sharing") }
             item {
                 AceCard {
-                    Text("Send buffer: ${s.bufferSendKb} KB", style = MaterialTheme.typography.labelLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Send buffer: ${s.bufferSendKb} KB", style = MaterialTheme.typography.labelLarge)
+                        if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                    }
                     Slider(
                         value = s.bufferSendKb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("buffer_send_kb", it.toInt()) },
-                        valueRange = 4f..128f
+                        valueRange = 4f..128f,
+                        enabled = isPremium
                     )
-                    Text("Receive buffer: ${s.bufferRecvKb} KB", style = MaterialTheme.typography.labelLarge)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Receive buffer: ${s.bufferRecvKb} KB", style = MaterialTheme.typography.labelLarge)
+                        if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                    }
                     Slider(
                         value = s.bufferRecvKb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("buffer_recv_kb", it.toInt()) },
-                        valueRange = 4f..256f
+                        valueRange = 4f..256f,
+                        enabled = isPremium
                     )
                 }
             }
@@ -288,11 +316,14 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    SettingsSwitchRow("AMOLED pure black", "True black background in dark mode", s.amoled) {
+                    SettingsSwitchRow("AMOLED pure black", "True black background in dark mode", s.amoled, showProBadge = !isPremium) {
                         viewModel.setAmoled(it)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Accent color", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Accent color", style = MaterialTheme.typography.titleSmall)
+                        if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -334,7 +365,10 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("App font", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("App font", style = MaterialTheme.typography.titleSmall)
+                        if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -344,7 +378,7 @@ fun SettingsScreen(
                             FilterChip(
                                 selected = s.font == f,
                                 onClick = { viewModel.setFont(f) },
-                                label = { Text(f.label) }
+                                label = { Text(if (!isPremium && f != AppFontOption.DEFAULT) "${f.label} ★" else f.label) }
                             )
                         }
                     }
@@ -354,14 +388,17 @@ fun SettingsScreen(
             item { AceSectionLabel("Notifications & Logs") }
             item {
                 AceCard {
-                    Text("Notification sound (tap to preview)", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Notification sound (tap to preview)", style = MaterialTheme.typography.titleSmall)
+                        if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("chime" to "Chime", "drop" to "Drop", "ping" to "Ping").forEach { (key, label) ->
                             FilterChip(
                                 selected = s.notifSound == key,
                                 onClick = { viewModel.setNotifSound(key) },
-                                label = { Text(label) }
+                                label = { Text(if (!isPremium && key != "chime") "$label ★" else label) }
                             )
                         }
                     }
@@ -378,6 +415,19 @@ fun SettingsScreen(
                     SettingsSwitchRow("Smart data saving", "Throttle background polling on metered data", s.smartDataSaving) {
                         viewModel.updateBoolPref("smart_data_saving", it)
                     }
+                    Spacer(Modifier.height(6.dp))
+                    SettingsNavRow(
+                        icon = Icons.Filled.Info,
+                        tint = MaterialTheme.colorScheme.primary,
+                        title = "Ad Privacy Preferences",
+                        subtitle = if (s.adConsentDecided) {
+                            if (s.adConsentGranted) "Personalized ads allowed" else "Contextual (non-personalized) ads"
+                        } else {
+                            "Choose your ad consent preference"
+                        },
+                        tag = "settings_ad_privacy",
+                        onClick = { viewModel.openAdConsentDialog() }
+                    )
                     Spacer(Modifier.height(6.dp))
                     TextButton(
                         onClick = {
@@ -505,12 +555,13 @@ private fun SettingsNavRow(
     tint: Color,
     title: String,
     subtitle: String,
+    showStar: Boolean = false,
     tag: String,
     onClick: () -> Unit
 ) {
     AceCard(onClick = onClick, modifier = Modifier.testTag(tag)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            AceFeatureIcon(icon = icon, tint = tint)
+            AceFeatureIcon(icon = icon, tint = tint, showStar = showStar)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
@@ -526,6 +577,7 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    showProBadge: Boolean = false,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -537,7 +589,12 @@ private fun SettingsSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (showProBadge) {
+                    AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                }
+            }
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)

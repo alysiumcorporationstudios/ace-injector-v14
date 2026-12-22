@@ -84,7 +84,7 @@ class AceVpnService : VpnService() {
         val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_STATUS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Tunnel session active (no-core build)")
+            .setContentText("Tunnel session active")
             .setOngoing(true)
             .build()
         startForeground(1001, notification)
