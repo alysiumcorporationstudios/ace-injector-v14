@@ -2,15 +2,12 @@ package com.aistudio.aceinjector.service
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
-import android.net.VpnService
 import android.os.Build
-import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -68,43 +65,10 @@ object NotificationHelper {
 }
 
 /**
- * VPN service stub prepared for native Xray/SSH/Hysteria2 core integration.
- * The imported repository (`ace_injector_v14_no_corhe`) intentionally omits
- * libv2ray.aar and native tunnel binaries; this service preserves Android
- * VpnService manifest wiring and foreground notification plumbing.
+ * Delegates scheduled connect/disconnect alarms to the real ScheduleReceiver.
  */
-class AceVpnService : VpnService() {
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        NotificationHelper.ensureChannels(this)
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_STATUS)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText("Tunnel session active")
-            .setOngoing(true)
-            .build()
-        startForeground(1001, notification)
-        return START_NOT_STICKY
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = super.onBind(intent)
-
-    companion object {
-        const val ACTION_STOP = "com.aistudio.aceinjector.STOP_VPN"
-    }
-}
-
 class ScheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        NotificationHelper.postAlert(
-            context,
-            2040,
-            "Scheduled connect",
-            "ACE Injector schedule triggered. Open the app to connect if VPN permission is needed."
-        )
+        com.nusantara.injector.util.ScheduleReceiver().onReceive(context, intent)
     }
 }

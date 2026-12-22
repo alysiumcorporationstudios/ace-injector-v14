@@ -3,15 +3,14 @@ package com.aistudio.aceinjector.ui
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
-import android.net.TrafficStats
-import android.net.Uri
-import android.os.Process
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
 import com.aistudio.aceinjector.ads.AdRuntimeState
 import com.aistudio.aceinjector.ads.UnityAdsManager
 import com.aistudio.aceinjector.data.core.HostProbe
 import com.aistudio.aceinjector.data.core.NetworkInspector
+import com.aistudio.aceinjector.data.core.RealEngineBridge
 import com.aistudio.aceinjector.data.core.V2RayLinkParser
 import com.aistudio.aceinjector.data.model.AccountProfile
 import com.aistudio.aceinjector.data.model.ChatMessage
@@ -32,11 +31,17 @@ import com.aistudio.aceinjector.data.remote.SupabaseClient
 import com.aistudio.aceinjector.data.storage.AcePreferences
 import com.aistudio.aceinjector.data.storage.AppSettingsSnapshot
 import com.aistudio.aceinjector.data.storage.UsageStore
-import com.aistudio.aceinjector.service.AceVpnService
 import com.aistudio.aceinjector.service.NotificationHelper
 import com.aistudio.aceinjector.ui.theme.AccentOption
 import com.aistudio.aceinjector.ui.theme.AppFontOption
 import com.aistudio.aceinjector.ui.theme.NightModeOption
+import com.nusantara.injector.account.AccountManager
+import com.nusantara.injector.account.ConnectionTimeManager
+import com.nusantara.injector.adapter.LogsAdapter
+import com.nusantara.injector.util.TrafficMonitor
+import com.nusantara.mdevz.logger.ConnectionStatus
+import com.nusantara.mdevz.logger.LogItem
+import com.nusantara.mdevz.logger.SkStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -96,14 +101,14 @@ data class AceUiState(
 class AceViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AcePreferences(application)
     private val usageStore = UsageStore(application)
-    private val supabase = SupabaseClient(prefs)
+    private val supabase = SupabaseClient(application, prefs)
     private val logSeq = AtomicLong(1L)
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     private val _state = MutableStateFlow(
         AceUiState(
             settings = prefs.loadSettings(),
-            account = prefs.loadAccount(),
+            account = supabase.currentAccount(),
             network = NetworkInspector.read(application),
             v2rayProfiles = prefs.loadV2RayProfiles(),
             schedules = prefs.loadSchedules(),
@@ -117,26 +122,78 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toast: SharedFlow<String> = _toast.asSharedFlow()
 
-    private var sessionJob: Job? = null
+    private val _vpnPermissionRequest = MutableSharedFlow<Intent>(extraBufferCapacity = 2)
+    val vpnPermissionRequest: SharedFlow<Intent> = _vpnPermissionRequest.asSharedFlow()
+
+    private val _openRouteRequest = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val openRouteRequest: SharedFlow<String> = _openRouteRequest.asSharedFlow()
+
+    private var trafficJob: Job? = null
     private var cooldownJob: Job? = null
     private var warned5 = false
     private var warned2 = false
     private var sessionStartMs = 0L
-    private var sessionRxBase = 0L
-    private var sessionTxBase = 0L
+    private var lastDownBytes = 0L
+    private var lastUpBytes = 0L
+
+    private val coreStateListener = SkStatus.StateListener { _, logMessage, _, level, _ ->
+        val mapped = RealEngineBridge.mapStatus(level)
+        viewModelScope.launch {
+            handleCoreStateChange(mapped, level, logMessage)
+        }
+    }
+
+    private val coreLogListener = LogsAdapter { item: LogItem ->
+        val lvl = RealEngineBridge.mapLogLevel(item.logLevel)
+        val msg = runCatching { item.getString(getApplication()) }.getOrNull().orEmpty()
+        if (msg.isNotBlank()) {
+            addLog(lvl, msg)
+        }
+    }
 
     init {
         prefs.migrateFreeLimitIfNeeded()
-        _state.update { it.copy(settings = prefs.loadSettings()) }
+        // Sync free-time balance between ConnectionTimeManager and UI snapshot
+        val realRem = ConnectionTimeManager.remaining(application)
+        val effectiveRem = if (realRem == Long.MAX_VALUE) {
+            _state.value.settings.remainingFreeMs
+        } else {
+            realRem
+        }
+        prefs.update { putLong("remaining_free_ms", effectiveRem) }
+        _state.update {
+            it.copy(
+                settings = prefs.loadSettings(),
+                account = supabase.currentAccount()
+            )
+        }
+
+        // Attach to REAL tunnel state & log callbacks
+        SkStatus.addStateListener(coreStateListener)
+        SkStatus.addLogListener(coreLogListener)
+        if (RealEngineBridge.isTunnelActive()) {
+            _state.update { it.copy(connectionState = ConnectionState.CONNECTED) }
+            startTrafficMonitorLoop()
+        }
+
         addLog(LogLevel.INFO, "ACE Injector v14 initialized")
         if (!supabase.isConfigured) {
-            addLog(LogLevel.WARNING, "Supabase keys not set in Secrets — online sync disabled")
+            addLog(LogLevel.WARNING, "Supabase keys not set — online sync disabled")
         }
         val cached = prefs.loadOfflineServers()
         if (cached.isNotEmpty()) {
             _state.update { it.copy(servers = cached, serversOffline = true) }
         }
         refreshNetwork()
+
+        // Startup server entitlement verification (Keystore HMAC-signed cache)
+        if (AccountManager.isAuthenticated(application)) {
+            viewModelScope.launch {
+                supabase.loadProfile()
+                syncPrefsState()
+            }
+        }
+
         viewModelScope.launch {
             UnityAdsManager.state.collect { ads ->
                 _state.update { it.copy(adState = ads) }
@@ -154,6 +211,103 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         startCooldownTickerIfNeeded()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { SkStatus.removeStateListener(coreStateListener) }
+        runCatching { SkStatus.removeLogListener(coreLogListener) }
+    }
+
+    private fun handleCoreStateChange(mapped: ConnectionState, level: ConnectionStatus?, rawMsg: String?) {
+        val prev = _state.value.connectionState
+        _state.update { it.copy(connectionState = mapped) }
+
+        if (mapped == ConnectionState.CONNECTED && prev != ConnectionState.CONNECTED) {
+            sessionStartMs = System.currentTimeMillis()
+            lastDownBytes = 0L
+            lastUpBytes = 0L
+            TrafficMonitor.beginSession()
+            startTrafficMonitorLoop()
+            emitToast("Connected (${_state.value.settings.tunnelMethod.shortLabel})")
+        } else if (mapped == ConnectionState.DISCONNECTED && prev != ConnectionState.DISCONNECTED) {
+            val prevTraffic = _state.value.traffic
+            val serverName = _state.value.settings.activeServerName
+            stopTrafficMonitorLoop()
+            TrafficMonitor.endSession()
+            if (prevTraffic.sessionDurationMs > 0L || prevTraffic.downBytes > 0L || prevTraffic.upBytes > 0L) {
+                usageStore.recordSession(
+                    serverName = serverName.ifBlank { _state.value.settings.tunnelMethod.shortLabel },
+                    rxBytes = prevTraffic.downBytes,
+                    txBytes = prevTraffic.upBytes,
+                    durationMs = prevTraffic.sessionDurationMs
+                )
+            }
+            _state.update {
+                it.copy(
+                    traffic = TrafficState(),
+                    usageDays = usageStore.loadDays(),
+                    usageServers = usageStore.loadServers()
+                )
+            }
+        }
+
+        if (level == ConnectionStatus.LEVEL_AUTH_FAILED) {
+            addLog(LogLevel.ERROR, rawMsg?.takeIf { it.isNotBlank() } ?: "Authentication failed")
+        }
+    }
+
+    private fun startTrafficMonitorLoop() {
+        trafficJob?.cancel()
+        if (sessionStartMs == 0L) sessionStartMs = System.currentTimeMillis()
+        trafficJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val now = System.currentTimeMillis()
+                val elapsed = (now - sessionStartMs).coerceAtLeast(0L)
+                val downNow = RealEngineBridge.readDownTotal().coerceAtLeast(0L)
+                val upNow = RealEngineBridge.readUpTotal().coerceAtLeast(0L)
+                val downSpeed = (downNow - lastDownBytes).coerceAtLeast(0L)
+                val upSpeed = (upNow - lastUpBytes).coerceAtLeast(0L)
+                lastDownBytes = downNow
+                lastUpBytes = upNow
+
+                val isPrem = _state.value.account.isPremium
+                val ctx = getApplication<Application>()
+                val remMs = if (isPrem) {
+                    _state.value.settings.remainingFreeMs
+                } else {
+                    val left = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
+                    prefs.update { putLong("remaining_free_ms", left) }
+                    checkTimeAlerts(left)
+                    left
+                }
+
+                _state.update { current ->
+                    current.copy(
+                        settings = current.settings.copy(remainingFreeMs = remMs),
+                        traffic = TrafficState(
+                            downBytes = downNow,
+                            upBytes = upNow,
+                            downSpeedBps = downSpeed,
+                            upSpeedBps = upSpeed,
+                            sessionDurationMs = elapsed
+                        )
+                    )
+                }
+
+                if (!isPrem && remMs <= 0L) {
+                    stopConnection("Free connection time reached 0")
+                    break
+                }
+            }
+        }
+    }
+
+    private fun stopTrafficMonitorLoop() {
+        trafficJob?.cancel()
+        trafficJob = null
+        sessionStartMs = 0L
     }
 
     private fun startCooldownTickerIfNeeded() {
@@ -182,6 +336,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         prefs.update { putLong("rewarded_cooldown_until_ms", until) }
         syncPrefsState()
         startCooldownTickerIfNeeded()
+    }
+
+    fun requestOpenRoute(route: String) {
+        _openRouteRequest.tryEmit(route)
     }
 
     fun openAdConsentDialog() {
@@ -223,7 +381,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         UnityAdsManager.showRewarded(
             activity = activity,
             onRewardEarned = {
-                val next = _state.value.settings.remainingFreeMs + AppSettingsSnapshot.REWARD_MS
+                val ctx = getApplication<Application>()
+                ConnectionTimeManager.addHour(ctx) // +30 minutes in ConnectionTimeManager
+                val next = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
                 prefs.update { putLong("remaining_free_ms", next) }
                 warned5 = false
                 warned2 = false
@@ -251,6 +411,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun completeOnboarding(asGuest: Boolean) {
+        val ctx = getApplication<Application>()
+        AccountManager.setOnboarded(ctx, true)
+        if (asGuest) AccountManager.setGuest(ctx)
         prefs.update {
             putBoolean("onboarded", true)
             if (asGuest) putBoolean("is_guest", true)
@@ -262,10 +425,16 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncPrefsState() {
+        val ctx = getApplication<Application>()
+        val realAccount = supabase.currentAccount()
+        val realRem = ConnectionTimeManager.remaining(ctx)
+        val loadedSettings = prefs.loadSettings().let { s ->
+            if (realRem == Long.MAX_VALUE) s else s.copy(remainingFreeMs = realRem)
+        }
         _state.update {
             it.copy(
-                settings = prefs.loadSettings(),
-                account = prefs.loadAccount(),
+                settings = loadedSettings,
+                account = realAccount,
                 schedules = prefs.loadSchedules(),
                 v2rayProfiles = prefs.loadV2RayProfiles(),
                 usageDays = usageStore.loadDays(),
@@ -285,7 +454,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             message = msg
         )
         _state.update { st ->
-            st.copy(logs = (st.logs + entry).takeLast(300))
+            st.copy(logs = (st.logs + entry).takeLast(400))
         }
     }
 
@@ -294,14 +463,15 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         addLog(LogLevel.INFO, "Logs cleared")
     }
 
-    // ---- Tunnel lifecycle (clean state machine + TrafficStats + free timer) ----
+    // ---- REAL Tunnel lifecycle ----
     fun canConnect(): Boolean {
-        val st = _state.value
-        return st.account.isPremium || st.settings.remainingFreeMs > 0L
+        val ctx = getApplication<Application>()
+        return AccountManager.isPremium(ctx) || ConnectionTimeManager.remaining(ctx) > 0L
     }
 
     fun startConnection() {
         val st = _state.value
+        val ctx = getApplication<Application>()
         if (st.connectionState.isActive) return
         if (!canConnect()) {
             emitToast("Free connection time finished. Go unlimited with ACE Premium.")
@@ -314,71 +484,65 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             addLog(LogLevel.ERROR, "Connect blocked: config expired")
             return
         }
+        // Validate required config before requesting VPN permission
+        if (st.settings.tunnelMethod == TunnelMethod.V2RAY) {
+            val activeProfile = st.v2rayProfiles.find { it.id == st.settings.activeV2RayId }
+                ?: st.v2rayProfiles.firstOrNull()
+            if (activeProfile == null) {
+                emitToast("Select or import a V2Ray profile first.")
+                addLog(LogLevel.WARNING, "Connect blocked: no active V2Ray profile")
+                return
+            }
+        } else if (st.settings.tunnelMethod != TunnelMethod.HYSTERIA2 && st.settings.sshHost.isBlank()) {
+            emitToast("Select a server or enter SSH host details first.")
+            addLog(LogLevel.WARNING, "Connect blocked: host is empty")
+            return
+        }
+
+        val vpnIntent = RealEngineBridge.prepareVpn(ctx)
+        if (vpnIntent != null) {
+            _state.update { it.copy(connectionState = ConnectionState.PREPARING) }
+            addLog(LogLevel.INFO, "Requesting Android VPN permission…")
+            _vpnPermissionRequest.tryEmit(vpnIntent)
+            return
+        }
+        startConnectionAfterPermission()
+    }
+
+    fun onVpnPermissionResult(granted: Boolean) {
+        if (granted) {
+            startConnectionAfterPermission()
+        } else {
+            _state.update { it.copy(connectionState = ConnectionState.DISCONNECTED) }
+            addLog(LogLevel.WARNING, "VPN permission denied by user")
+            emitToast("VPN permission is required to connect")
+        }
+    }
+
+    private fun startConnectionAfterPermission() {
+        val st = _state.value
+        val ctx = getApplication<Application>()
         if (st.settings.autoClearLogs) {
             _state.update { it.copy(logs = emptyList()) }
         }
-        addLog(LogLevel.INFO, "Starting ${st.settings.tunnelMethod.title} tunnel…")
+        val activeProfile = if (st.settings.tunnelMethod == TunnelMethod.V2RAY) {
+            st.v2rayProfiles.find { it.id == st.settings.activeV2RayId } ?: st.v2rayProfiles.firstOrNull()
+        } else null
+
         _state.update { it.copy(connectionState = ConnectionState.CONNECTING) }
-        sessionJob?.cancel()
-        sessionJob = viewModelScope.launch {
-            delay(550)
-            _state.update { it.copy(connectionState = ConnectionState.AUTHENTICATING) }
-            addLog(
-                LogLevel.INFO,
-                "Active target: ${st.settings.activeServerName.ifBlank { st.settings.sshHost.ifBlank { "Manual config" } }}"
+        addLog(LogLevel.INFO, "Starting real ${st.settings.tunnelMethod.title} engine…")
+
+        runCatching {
+            RealEngineBridge.startRealTunnel(
+                context = ctx,
+                settings = st.settings,
+                sshPassword = st.settings.sshPassword,
+                activeV2RayProfile = activeProfile
             )
-            delay(650)
-            val uid = Process.myUid()
-            sessionStartMs = System.currentTimeMillis()
-            sessionRxBase = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
-            sessionTxBase = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
-            var lastRx = sessionRxBase
-            var lastTx = sessionTxBase
-            _state.update {
-                it.copy(
-                    connectionState = ConnectionState.CONNECTED,
-                    traffic = TrafficState()
-                )
-            }
-            addLog(LogLevel.SUCCESS, "Session active (${st.settings.tunnelMethod.title})")
-            emitToast("Session started (${st.settings.tunnelMethod.shortLabel})")
-
-            while (true) {
-                delay(1000)
-                val now = System.currentTimeMillis()
-                val elapsed = now - sessionStartMs
-                val rxNow = TrafficStats.getUidRxBytes(uid).coerceAtLeast(sessionRxBase)
-                val txNow = TrafficStats.getUidTxBytes(uid).coerceAtLeast(sessionTxBase)
-                val rxDelta = (rxNow - lastRx).coerceAtLeast(0L)
-                val txDelta = (txNow - lastTx).coerceAtLeast(0L)
-                lastRx = rxNow
-                lastTx = txNow
-
-                val isPrem = _state.value.account.isPremium
-                var remaining = _state.value.settings.remainingFreeMs
-                if (!isPrem) {
-                    remaining = (remaining - 1000L).coerceAtLeast(0L)
-                    prefs.update { putLong("remaining_free_ms", remaining) }
-                    checkTimeAlerts(remaining)
-                }
-
-                _state.update { current ->
-                    current.copy(
-                        settings = current.settings.copy(remainingFreeMs = remaining),
-                        traffic = TrafficState(
-                            downBytes = rxNow - sessionRxBase,
-                            upBytes = txNow - sessionTxBase,
-                            downSpeedBps = rxDelta,
-                            upSpeedBps = txDelta,
-                            sessionDurationMs = elapsed
-                        )
-                    )
-                }
-                if (!isPrem && remaining <= 0L) {
-                    stopConnection("Free connection time reached 0")
-                    break
-                }
-            }
+        }.onFailure { err ->
+            _state.update { it.copy(connectionState = ConnectionState.DISCONNECTED) }
+            addLog(LogLevel.ERROR, "Failed to launch tunnel: ${err.message}")
+            emitToast(err.message ?: "Failed to start tunnel")
         }
     }
 
@@ -396,30 +560,16 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopConnection(reason: String? = null) {
-        sessionJob?.cancel()
-        sessionJob = null
-        val prevTraffic = _state.value.traffic
-        val serverName = _state.value.settings.activeServerName
-        if (_state.value.connectionState == ConnectionState.DISCONNECTED) return
+        stopTrafficMonitorLoop()
+        val ctx = getApplication<Application>()
+        if (_state.value.connectionState == ConnectionState.DISCONNECTED && !RealEngineBridge.isTunnelActive()) return
         _state.update { it.copy(connectionState = ConnectionState.STOPPING) }
-        runCatching {
-            val stopIntent = Intent(getApplication(), AceVpnService::class.java).apply {
-                action = AceVpnService.ACTION_STOP
-            }
-            getApplication<Application>().stopService(stopIntent)
-        }
-        usageStore.recordSession(
-            serverName = serverName.ifBlank { _state.value.settings.tunnelMethod.shortLabel },
-            rxBytes = prevTraffic.downBytes,
-            txBytes = prevTraffic.upBytes,
-            durationMs = prevTraffic.sessionDurationMs
-        )
+        RealEngineBridge.stopRealTunnel(ctx)
+        TrafficMonitor.endSession()
         _state.update {
             it.copy(
                 connectionState = ConnectionState.DISCONNECTED,
-                traffic = TrafficState(),
-                usageDays = usageStore.loadDays(),
-                usageServers = usageStore.loadServers()
+                traffic = TrafficState()
             )
         }
         addLog(LogLevel.INFO, reason ?: "Tunnel disconnected")
@@ -510,14 +660,36 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun applyServer(server: ServerEntry): Boolean {
+    fun applyServer(server: ServerEntry, activity: Activity? = null): Boolean {
         if (_state.value.connectionState.isActive) {
             emitToast("Disconnect first to change the server")
             return false
         }
-        if (server.isPremium && !_state.value.account.isPremium) {
+        if (server.isPremium && !AccountManager.isPremium(getApplication())) {
             emitToast("Premium server — upgrade to ACE Premium")
             return false
+        }
+        if (server.isV2Ray && activity != null) {
+            prefs.applyServer(server)
+            syncPrefsState()
+            RealEngineBridge.connectServerV2Ray(activity, server) { kind, message ->
+                when (kind) {
+                    "guest", "signin" -> {
+                        emitToast(message.ifBlank { "Sign in to use this server" })
+                        requestOpenRoute("account")
+                    }
+                    "paywall" -> {
+                        emitToast(message.ifBlank { "Premium servers require ACE Premium" })
+                        requestOpenRoute("premium")
+                    }
+                    "error" -> emitToast(message.ifBlank { "Could not connect to server" })
+                    "applied" -> {
+                        addLog(LogLevel.SUCCESS, message.ifBlank { "Server applied: ${server.name}" })
+                        emitToast(message.ifBlank { "Server applied: ${server.name}" })
+                    }
+                }
+            }
+            return true
         }
         prefs.applyServer(server)
         syncPrefsState()
@@ -532,7 +704,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             current.remove(serverId)
             emitToast("Removed from favourites")
         } else {
-            if (!_state.value.account.isPremium && current.size >= 1) {
+            if (!AccountManager.isPremium(getApplication()) && current.size >= 1) {
                 emitToast("Free plan keeps 1 favourite — Premium unlocks unlimited")
                 return
             }
@@ -617,7 +789,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- ASPIRE AI (Premium feature) ----
     fun sendChat(prompt: String) {
-        if (!_state.value.account.isPremium) {
+        if (!AccountManager.isPremium(getApplication())) {
             emitToast("ASPIRE AI requires ACE Premium.")
             return
         }
@@ -671,7 +843,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyDns(primary: String, secondary: String) {
-        if (!_state.value.account.isPremium) {
+        if (!AccountManager.isPremium(getApplication())) {
             emitToast("Custom DNS presets require ACE Premium.")
             return
         }
@@ -723,7 +895,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(notifications = emptyList()) }
     }
 
-    // ---- Community ----
+    // ---- Community (exact live schema) ----
     fun refreshCommunity(category: String = _state.value.communityCategory) {
         viewModelScope.launch {
             _state.update { it.copy(communityLoading = true, communityCategory = category) }
@@ -750,23 +922,36 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun voteCommunity(postId: Long, vote: Int) {
-        _state.update { st ->
-            st.copy(
-                communityPosts = st.communityPosts.map { p ->
-                    if (p.id != postId) p else {
-                        val deltaHelp = (if (vote == 1) 1 else 0) - (if (p.myVote == 1) 1 else 0)
-                        val deltaNot = (if (vote == -1) 1 else 0) - (if (p.myVote == -1) 1 else 0)
-                        p.copy(
-                            myVote = if (p.myVote == vote) 0 else vote,
-                            helpfulCount = (p.helpfulCount + deltaHelp).coerceAtLeast(0),
-                            notHelpfulCount = (p.notHelpfulCount + deltaNot).coerceAtLeast(0)
-                        )
-                    }
-                }
-            )
-        }
         viewModelScope.launch {
-            supabase.voteFeedback(postId, vote)
+            val res = supabase.voteFeedback(postId, vote)
+            if (res.isSuccess) {
+                val (up, down, myVote) = res.getOrThrow()
+                _state.update { st ->
+                    st.copy(
+                        communityPosts = st.communityPosts.map { p ->
+                            if (p.id == postId) p.copy(
+                                helpfulCount = up,
+                                notHelpfulCount = down,
+                                myVote = myVote
+                            ) else p
+                        }
+                    )
+                }
+            } else {
+                emitToast(res.exceptionOrNull()?.message ?: "Vote failed")
+            }
+        }
+    }
+
+    fun deleteCommunityPost(postId: Long) {
+        viewModelScope.launch {
+            val res = supabase.deleteFeedback(postId)
+            if (res.isSuccess) {
+                _state.update { st -> st.copy(communityPosts = st.communityPosts.filterNot { it.id == postId }) }
+                emitToast("Post deleted")
+            } else {
+                emitToast(res.exceptionOrNull()?.message ?: "Could not delete post")
+            }
         }
     }
 
@@ -803,9 +988,11 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
-        prefs.logout()
-        syncPrefsState()
-        emitToast("Signed out")
+        viewModelScope.launch {
+            supabase.logout()
+            syncPrefsState()
+            emitToast("Signed out")
+        }
     }
 
     fun refreshDevices() {
@@ -817,9 +1004,21 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Appearance & Settings (Premium gates enforced) ----
+    fun removeDevice(deviceId: String) {
+        viewModelScope.launch {
+            val res = supabase.removeDevice(deviceId)
+            if (res.isSuccess) {
+                refreshDevices()
+                emitToast("Device removed")
+            } else {
+                emitToast(res.exceptionOrNull()?.message ?: "Could not remove device")
+            }
+        }
+    }
+
+    // ---- Appearance & Settings (Premium gates enforced by AccountManager/EntitlementGuard) ----
     private fun requirePremium(featureName: String): Boolean {
-        if (_state.value.account.isPremium) return true
+        if (AccountManager.isPremium(getApplication())) return true
         emitToast("$featureName is an ACE Premium feature.")
         return false
     }
@@ -867,7 +1066,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateIntPref(key: String, value: Int) {
-        val isPrem = _state.value.account.isPremium
+        val isPrem = AccountManager.isPremium(getApplication())
         if (key == "retry_count" && value > 3 && !isPrem) {
             emitToast("Free plan supports up to 3 retries — upgrade for up to 10.")
             prefs.update { putInt(key, 3) }

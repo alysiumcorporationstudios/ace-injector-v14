@@ -1,3 +1,11 @@
-# ACE Injector ProGuard rules
+# Keep rules for real tunnel engines, V2Ray/Go runtime, MMKV, and SSH2 crypto
+-keep class go.** { *; }
+-keep class libv2ray.** { *; }
+-keep class com.v2ray.ang.** { *; }
+-keep class com.tencent.mmkv.** { *; }
+-keep class com.trilead.ssh2.** { *; }
+-keep class net.i2p.crypto.eddsa.** { *; }
+-keep class org.spongycastle.** { *; }
 -keepattributes SourceFile,LineNumberTable
--keep class com.aistudio.aceinjector.data.model.** { *; }
+-dontwarn org.ietf.jgss.**
+-dontwarn java.lang.management.**

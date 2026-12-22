@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Box
@@ -118,10 +120,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        com.nusantara.injector.account.PremiumPaywall.setHandler { _, feature, _ ->
+            viewModel.emitToast("$feature requires ACE Premium")
+            viewModel.requestOpenRoute(Routes.PREMIUM)
+        }
         handleOAuthIntent(intent)
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val vpnPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult()
+            ) { result ->
+                viewModel.onVpnPermissionResult(result.resultCode == RESULT_OK)
+            }
+            LaunchedEffect(Unit) {
+                viewModel.vpnPermissionRequest.collect { permIntent ->
+                    vpnPermLauncher.launch(permIntent)
+                }
+            }
 
             LaunchedEffect(state.settings.hideRecents) {
                 if (state.settings.hideRecents) {
@@ -190,6 +206,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleOAuthIntent(intent: Intent?) {
+        val openRoute = intent?.getStringExtra("ace_open_route")
+        if (!openRoute.isNullOrBlank()) {
+            viewModel.requestOpenRoute(openRoute)
+            intent.removeExtra("ace_open_route")
+        }
         val uri: Uri = intent?.data ?: return
         if (uri.scheme == "aceinjector" && uri.host == "auth") {
             viewModel.handleOAuthCallback(uri)
@@ -231,6 +252,12 @@ private fun AceAppShell(
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.openRouteRequest.collect { target ->
+            runCatching { navController.navigate(target) { launchSingleTop = true } }
         }
     }
 

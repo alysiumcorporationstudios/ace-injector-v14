@@ -34,6 +34,10 @@ android {
             useSupportLibrary = true
         }
 
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+
         val supabaseUrl = secretOrDefault("SUPABASE_URL", "https://oukmmlkobspzmkbjxect.supabase.co").replace("\"", "\\\"")
         val supabaseKey = secretOrDefault("SUPABASE_KEY", "sb_publishable_urIq5VDcwCsCPsJs33NzpQ_hf0nJT7x").replace("\"", "\\\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
@@ -44,7 +48,7 @@ android {
         buildConfigField("String", "UNITY_GAME_ID", "\"6143657\"")
         buildConfigField("String", "UNITY_BANNER_ID", "\"Banner_Android\"")
         buildConfigField("String", "UNITY_REWARDED_ID", "\"StateCraft\"")
-        buildConfigField("boolean", "UNITY_TEST_MODE", "true")
+        buildConfigField("boolean", "UNITY_TEST_MODE", "false")
     }
 
     signingConfigs {
@@ -81,8 +85,19 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/INDEX.LIST"
+            )
         }
     }
 }
@@ -91,6 +106,10 @@ dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.annotation)
+    implementation(libs.androidx.preference)
+    implementation(libs.androidx.localbroadcastmanager)
+    implementation(libs.google.material)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -101,6 +120,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.unity.ads)
+    implementation(libs.mmkv.static)
+    implementation(libs.gson)
+    implementation(libs.zxing.core)
+    implementation(libs.rootbeer)
+    implementation(libs.eddsa)
+    implementation(libs.jbcrypt)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

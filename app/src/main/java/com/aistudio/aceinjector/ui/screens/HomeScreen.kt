@@ -518,7 +518,7 @@ fun HomeScreen(
             ServerPickerSheetContent(
                 state = state,
                 onSelect = { server ->
-                    if (viewModel.applyServer(server)) showServersSheet = false
+                    if (viewModel.applyServer(server, context as? android.app.Activity)) showServersSheet = false
                 },
                 onToggleFav = { viewModel.toggleFavourite(it) },
                 onRefresh = { viewModel.refreshServers() },
