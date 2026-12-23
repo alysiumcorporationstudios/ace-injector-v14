@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ACE Injector</string>
+    <string name="app_name">ACE Injector Pro</string>
     <string name="app_tagline">Fast • Secure • Unrestricted</string>
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>

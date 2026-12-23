@@ -41,6 +41,7 @@ fun TunnelMethodScreen(
     onOpenV2RayProfiles: () -> Unit,
     onBack: () -> Unit
 ) {
+    val locked = state.settings.configLocked
     var selected by remember(state.settings.tunnelMethod) { mutableStateOf(state.settings.tunnelMethod) }
     var sniHost by remember(state.settings.sniHost) { mutableStateOf(state.settings.sniHost) }
     var udpgw by remember(state.settings.udpgwAddr) { mutableStateOf(state.settings.udpgwAddr) }
@@ -52,7 +53,7 @@ fun TunnelMethodScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         AceScreenHeader(
             title = "Tunnel Method",
-            subtitle = "Choose protocol & transport parameters",
+            subtitle = if (locked) "Locked configuration — fields hidden" else "Choose protocol & transport parameters",
             onBack = onBack
         )
         Column(
@@ -63,9 +64,13 @@ fun TunnelMethodScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             TunnelMethod.entries.forEach { method ->
-                AceCard(onClick = { selected = method }) {
+                AceCard(onClick = { if (!locked) selected = method }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = selected == method, onClick = { selected = method })
+                        RadioButton(
+                            selected = selected == method,
+                            onClick = { if (!locked) selected = method },
+                            enabled = !locked
+                        )
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(method.title, style = MaterialTheme.typography.titleSmall)
@@ -84,85 +89,96 @@ fun TunnelMethodScreen(
                 adsInitialized = state.adState.initialized
             )
 
-            if (selected == TunnelMethod.SSH_SNI || selected == TunnelMethod.SSL_TLS || selected == TunnelMethod.SSL_PAYLOAD) {
-                AceSectionLabel("SNI Host")
+            if (locked) {
+                AceSectionLabel("Locked Parameters")
                 AceCard {
-                    OutlinedTextField(
-                        value = sniHost,
-                        onValueChange = { sniHost = it },
-                        label = { Text("Custom SNI Hostname") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "Details are hidden (••••••) because this configuration is locked.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            }
-
-            if (selected == TunnelMethod.SSH_UDPGW) {
-                AceSectionLabel("UDPGW Parameters")
-                AceCard {
-                    OutlinedTextField(
-                        value = udpgw,
-                        onValueChange = { udpgw = it },
-                        label = { Text("UDP Gateway (host:port)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            if (selected == TunnelMethod.HYSTERIA2) {
-                AceSectionLabel("Hysteria 2 Endpoint")
-                AceCard {
-                    OutlinedTextField(
-                        value = hy2,
-                        onValueChange = { hy2 = it },
-                        label = { Text("Server endpoint (host:port)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            if (selected == TunnelMethod.SLOWDNS) {
-                AceSectionLabel("SlowDNS (DNSTT) Options")
-                AceCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = dnsSrv, onValueChange = { dnsSrv = it }, label = { Text("DNS IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = dnsNs, onValueChange = { dnsNs = it }, label = { Text("Nameserver Domain") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = dnsPub, onValueChange = { dnsPub = it }, label = { Text("Public Key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            } else {
+                if (selected.supportsSni) {
+                    AceSectionLabel("SNI Host")
+                    AceCard {
+                        OutlinedTextField(
+                            value = sniHost,
+                            onValueChange = { sniHost = it },
+                            label = { Text("Custom SNI Hostname") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
-            }
 
-            if (selected == TunnelMethod.V2RAY) {
-                AceSectionLabel("V2Ray / Xray")
-                AceCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "${state.v2rayProfiles.size} encrypted profile(s) stored locally.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (selected == TunnelMethod.SSH_UDPGW) {
+                    AceSectionLabel("UDPGW Parameters")
+                    AceCard {
+                        OutlinedTextField(
+                            value = udpgw,
+                            onValueChange = { udpgw = it },
+                            label = { Text("UDP Gateway (host:port)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedButton(onClick = onOpenV2RayProfiles, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
-                            Text("Manage V2Ray Profiles")
+                    }
+                }
+
+                if (selected == TunnelMethod.HYSTERIA2) {
+                    AceSectionLabel("Hysteria 2 Endpoint")
+                    AceCard {
+                        OutlinedTextField(
+                            value = hy2,
+                            onValueChange = { hy2 = it },
+                            label = { Text("Server endpoint (host:port)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (selected == TunnelMethod.SLOWDNS) {
+                    AceSectionLabel("SlowDNS (DNSTT) Options")
+                    AceCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = dnsSrv, onValueChange = { dnsSrv = it }, label = { Text("DNS IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = dnsNs, onValueChange = { dnsNs = it }, label = { Text("Nameserver Domain") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = dnsPub, onValueChange = { dnsPub = it }, label = { Text("Public Key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    viewModel.updateTunnelMethod(selected)
-                    viewModel.updateSni(sniHost)
-                    viewModel.updateExtraMethodParams(udpgw, hy2, dnsSrv, dnsPub, dnsNs)
-                    viewModel.emitToast("Tunnel method saved")
-                    onBack()
-                },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("Save Method")
+                if (selected == TunnelMethod.V2RAY) {
+                    AceSectionLabel("V2Ray / Xray")
+                    AceCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "${state.v2rayProfiles.size} encrypted profile(s) stored locally.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(onClick = onOpenV2RayProfiles, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp)) {
+                                Text("Manage V2Ray Profiles")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        viewModel.updateTunnelMethod(selected)
+                        if (selected.supportsSni) viewModel.updateSni(sniHost)
+                        viewModel.updateExtraMethodParams(udpgw, hy2, dnsSrv, dnsPub, dnsNs)
+                        viewModel.emitToast("Tunnel method saved")
+                        onBack()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Save Method")
+                }
             }
             Spacer(Modifier.height(16.dp))
         }

@@ -68,6 +68,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.graphics.Typeface
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
+import androidx.core.text.HtmlCompat
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.em
 import com.aistudio.aceinjector.data.model.LogLevel
 import com.aistudio.aceinjector.ui.AceUiState
 import com.aistudio.aceinjector.ui.AceViewModel
@@ -78,6 +87,8 @@ import com.aistudio.aceinjector.ui.components.AceFeatureIcon
 import com.aistudio.aceinjector.ui.components.AceInlineBannerCard
 import com.aistudio.aceinjector.ui.components.AceScreenHeader
 import com.aistudio.aceinjector.ui.components.AceSectionLabel
+import com.aistudio.aceinjector.ui.components.ExportConfigDialog
+import com.aistudio.aceinjector.ui.components.ExportConfigOptions
 import com.aistudio.aceinjector.ui.theme.AceBlue
 import com.aistudio.aceinjector.ui.theme.AceCyan
 import com.aistudio.aceinjector.ui.theme.AceGold
@@ -101,6 +112,9 @@ fun ToolsHubScreen(
     val ace = LocalAceColors.current
     val unreadCount = remember(state.notifications) { state.notifications.count { !it.isRead } }
 
+    var showExportDialog by remember { mutableStateOf(false) }
+    var pendingExportOptions by remember { mutableStateOf<ExportConfigOptions?>(null) }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -115,17 +129,19 @@ fun ToolsHubScreen(
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val opts = pendingExportOptions
         if (uri != null) {
             runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(viewModel.exportConfigJson().toByteArray(Charsets.UTF_8))
+                    out.write(viewModel.exportConfigJson(opts).toByteArray(Charsets.UTF_8))
                 }
             }.onSuccess {
-                viewModel.emitToast(".acei config exported successfully")
+                viewModel.emitToast(".acei config exported (encrypted)")
             }.onFailure {
                 viewModel.emitToast("Could not write .acei file")
             }
         }
+        pendingExportOptions = null
     }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
@@ -226,13 +242,19 @@ fun ToolsHubScreen(
                         Text(".acei / JSON via SAF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AceCard(
-                        onClick = { exportLauncher.launch("ace-injector-config.acei") },
+                        onClick = {
+                            if (state.settings.configLocked) {
+                                viewModel.emitToast("Locked configurations cannot be exported.")
+                            } else {
+                                showExportDialog = true
+                            }
+                        },
                         modifier = Modifier.weight(1f).testTag("tool_export_config")
                     ) {
                         Icon(Icons.Filled.Upload, contentDescription = "Export config", tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(8.dp))
                         Text("Export Config", style = MaterialTheme.typography.titleSmall)
-                        Text("Save .acei via SAF", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Encrypted .acei", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -247,6 +269,21 @@ fun ToolsHubScreen(
                 )
             }
         }
+    }
+
+    if (showExportDialog) {
+        ExportConfigDialog(
+            initialName = state.settings.activeServerName.ifBlank { state.settings.tunnelMethod.shortLabel },
+            initialMethod = state.settings.tunnelMethod,
+            initialMessage = state.settings.configMessage,
+            onDismiss = { showExportDialog = false },
+            onExport = { opts ->
+                showExportDialog = false
+                pendingExportOptions = opts
+                val safeName = opts.name.replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-').ifBlank { "ace-config" }
+                exportLauncher.launch("$safeName.acei")
+            }
+        )
     }
 }
 
@@ -483,7 +520,10 @@ fun LogsScreen(
                     Row {
                         IconButton(
                             onClick = {
-                                val raw = state.logs.joinToString("\n") { "[${it.timestamp}] ${it.level.name}: ${it.message}" }
+                                val raw = state.logs.joinToString("\n") {
+                                    val plain = HtmlCompat.fromHtml(it.message, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+                                    "[${it.timestamp}] ${it.level.name}: $plain"
+                                }
                                 clipboard.setText(AnnotatedString(raw))
                                 viewModel.emitToast("Logs copied")
                             },
@@ -552,8 +592,11 @@ fun LogsScreen(
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val rendered = remember(entry.message, levelColor) {
+                            htmlToAnnotatedString(entry.message, levelColor)
+                        }
                         Text(
-                            text = entry.message,
+                            text = rendered,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = levelColor,
                             modifier = Modifier.weight(1f)
@@ -562,6 +605,40 @@ fun LogsScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+private fun htmlToAnnotatedString(html: String, defaultColor: Color): AnnotatedString {
+    if (!html.contains('<')) return AnnotatedString(html)
+    val spanned: Spanned = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_LEGACY)
+    return buildAnnotatedString {
+        append(spanned.toString())
+        spanned.getSpans(0, spanned.length, StyleSpan::class.java).forEach { span ->
+            val start = spanned.getSpanStart(span)
+            val end = spanned.getSpanEnd(span)
+            if (start < end) {
+                when (span.style) {
+                    Typeface.BOLD -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, end)
+                    Typeface.BOLD_ITALIC -> addStyle(SpanStyle(fontWeight = FontWeight.Bold), start, end)
+                }
+            }
+        }
+        spanned.getSpans(0, spanned.length, ForegroundColorSpan::class.java).forEach { span ->
+            val start = spanned.getSpanStart(span)
+            val end = spanned.getSpanEnd(span)
+            if (start < end) {
+                val c = Color(span.foregroundColor)
+                addStyle(SpanStyle(color = if (c.alpha == 0f) defaultColor else c), start, end)
+            }
+        }
+        spanned.getSpans(0, spanned.length, RelativeSizeSpan::class.java).forEach { span ->
+            val start = spanned.getSpanStart(span)
+            val end = spanned.getSpanEnd(span)
+            if (start < end) {
+                val factor = span.sizeChange.coerceIn(0.85f, 1.35f)
+                addStyle(SpanStyle(fontSize = factor.em), start, end)
+            }
         }
     }
 }

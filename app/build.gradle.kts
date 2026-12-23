@@ -24,7 +24,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aistudio.aceinjector.kqvmpz"
+        applicationId = "vpn.aceinjector.pro.by.toxicdeemodder"
         minSdk = 24
         targetSdk = 36
         versionCode = 20261203
@@ -47,6 +47,7 @@ android {
         buildConfigField("String", "POLAR_PORTAL_URL", "\"https://polar.sh/alysium-corp-studio-za-inc/portal\"")
         buildConfigField("String", "UNITY_GAME_ID", "\"6143657\"")
         buildConfigField("String", "UNITY_BANNER_ID", "\"Banner_Android\"")
+        buildConfigField("String", "UNITY_INTERSTITIAL_ID", "\"Interstitial_Android\"")
         buildConfigField("String", "UNITY_REWARDED_ID", "\"StateCraft\"")
         buildConfigField("boolean", "UNITY_TEST_MODE", "false")
     }

@@ -97,12 +97,15 @@ public class TunnelVpnManager implements Tunnel.HostService
                         if (!m_tunnel.startRouting(mSettings))
                         {
                                 Log.e(TAG, "Failed to establish VPN");
+                                SkStatus.logError("Failed to establish VPN interface");
                                 m_parentService.broadcastVpnStart(false);
                         }
                 }
                 catch (Exception e)
                 {
-                        Log.e(TAG, String.format("Failed to establish VPN : %s", e.getMessage()));
+                        String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                        Log.e(TAG, String.format("Failed to establish VPN : %s", msg));
+                        SkStatus.logError("Failed to establish VPN: " + (SkStatus.isConfigProtected() ? SkStatus.redactSensitive(msg) : msg));
                         m_parentService.broadcastVpnStart(false);
                 }
                 
@@ -209,7 +212,9 @@ public class TunnelVpnManager implements Tunnel.HostService
                 }
                 catch (Exception e)
                 {
-                        Log.e(TAG, String.format("Start tunnel failed : %s", e.getMessage()));
+                        String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                        Log.e(TAG, String.format("Start tunnel failed : %s", msg));
+                        SkStatus.logError("Start tunnel failed: " + (SkStatus.isConfigProtected() ? SkStatus.redactSensitive(msg) : msg));
                         m_parentService.broadcastVpnStart(false);
                 }
                 finally

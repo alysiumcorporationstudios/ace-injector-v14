@@ -650,6 +650,9 @@ fun AppLockScreen(
 
 @Composable
 fun AboutSecurityScreen(
+    checkingUpdate: Boolean = false,
+    versionStatusText: String? = null,
+    onCheckUpdate: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -669,7 +672,7 @@ fun AboutSecurityScreen(
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             AceScreenHeader(
                 title = "About & Security",
-                subtitle = "ACE Injector v14.0",
+                subtitle = "ACE Injector Pro v14.0",
                 onBack = onBack,
                 trailing = {
                     IconButton(onClick = { report = SecurityChecker.runChecks(context) }) {
@@ -684,16 +687,68 @@ fun AboutSecurityScreen(
             ) {
                 item {
                     AceCard {
-                        Text("ACE Injector v14", style = MaterialTheme.typography.titleLarge)
+                        Text("ACE Injector Pro v14", style = MaterialTheme.typography.titleLarge)
                         Text(
                             "Multi-protocol tunnel client with encrypted profile vault, live diagnostics, and adaptive controls.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(Modifier.height(10.dp))
+                        Text("Developers & Credits", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(2.dp))
+                        Text("Toxic Dee Modder (Andile Mtolo) & Joe D'kota", style = MaterialTheme.typography.bodySmall)
+                        Text("Alysium Corporation Studios ZA inc., South Africa", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("alysium.corporation.studios@gmail.com", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse("https://t.me/AceInjectorVPN")
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Telegram") }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse("https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android")
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Rate App") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        androidx.compose.material3.Button(
+                            onClick = onCheckUpdate,
+                            enabled = !checkingUpdate,
+                            modifier = Modifier.fillMaxWidth().testTag("about_check_updates_button")
+                        ) {
+                            Text(if (checkingUpdate) "Checking for updates…" else "Check for Updates")
+                        }
+                        if (!versionStatusText.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                versionStatusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})",
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

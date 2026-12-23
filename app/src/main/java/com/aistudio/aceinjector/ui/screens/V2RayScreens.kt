@@ -401,6 +401,25 @@ fun V2RayEditorScreen(
     val existing = remember(profileId, state.v2rayProfiles) {
         state.v2rayProfiles.find { it.id == profileId }
     }
+    if (existing?.locked == true) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+            Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                AceScreenHeader(
+                    title = "Protected Profile",
+                    subtitle = "Details hidden",
+                    onBack = onBack
+                )
+                AceCard(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "This V2Ray profile is locked. Host, credentials, transport, and Xray JSON are hidden and cannot be edited or exported.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        return
+    }
     var tabIndex by remember { mutableIntStateOf(0) }
     val clipboard = LocalClipboardManager.current
 
@@ -414,6 +433,8 @@ fun V2RayEditorScreen(
     var sni by remember(existing) { mutableStateOf(existing?.sni.orEmpty()) }
     var wsPath by remember(existing) { mutableStateOf(existing?.wsPath.orEmpty()) }
     var wsHost by remember(existing) { mutableStateOf(existing?.wsHost.orEmpty()) }
+    var xhttpMode by remember(existing) { mutableStateOf(existing?.xhttpMode.orEmpty()) }
+    var xhttpExtra by remember(existing) { mutableStateOf(existing?.xhttpExtra.orEmpty()) }
     var grpcService by remember(existing) { mutableStateOf(existing?.grpcService.orEmpty()) }
     var flow by remember(existing) { mutableStateOf(existing?.flow.orEmpty()) }
     var encryption by remember(existing) { mutableStateOf(existing?.encryption.orEmpty()) }
@@ -437,6 +458,8 @@ fun V2RayEditorScreen(
         network = network,
         wsPath = wsPath.trim(),
         wsHost = wsHost.trim(),
+        xhttpMode = xhttpMode.trim(),
+        xhttpExtra = xhttpExtra.trim(),
         grpcService = grpcService.trim(),
         security = security,
         sni = sni.trim(),
@@ -581,7 +604,7 @@ fun V2RayEditorScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("tcp", "ws", "grpc").forEach { key ->
+                        listOf("tcp", "ws", "httpupgrade", "xhttp", "grpc").forEach { key ->
                             FilterChip(
                                 selected = network == key,
                                 onClick = { network = key },
@@ -590,21 +613,44 @@ fun V2RayEditorScreen(
                         }
                     }
 
-                    if (network == "ws") {
+                    if (network == "ws" || network == "httpupgrade" || network == "xhttp") {
+                        val netLabel = network.uppercase()
                         OutlinedTextField(
                             value = wsPath,
                             onValueChange = { wsPath = it },
-                            label = { Text("WebSocket path (e.g. /ws)") },
+                            label = { Text("$netLabel path (e.g. /ws)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = wsHost,
                             onValueChange = { wsHost = it },
-                            label = { Text("WebSocket Host header") },
+                            label = { Text("$netLabel Host header") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (network == "xhttp") {
+                            Text("XHTTP Mode", style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("auto", "packet-up", "stream-up", "stream-one").forEach { mode ->
+                                    FilterChip(
+                                        selected = xhttpMode.ifBlank { "auto" } == mode,
+                                        onClick = { xhttpMode = mode },
+                                        label = { Text(mode) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = xhttpExtra,
+                                onValueChange = { xhttpExtra = it },
+                                label = { Text("XHTTP extra JSON (optional)") },
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     } else if (network == "grpc") {
                         OutlinedTextField(
                             value = grpcService,

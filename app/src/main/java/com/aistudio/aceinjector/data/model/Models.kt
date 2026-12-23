@@ -10,17 +10,19 @@ enum class TunnelMethod(
     val description: String,
     val supportsPayload: Boolean = false,
     val supportsSni: Boolean = false,
+    val supportsProxy: Boolean = false,
+    val requiresSsh: Boolean = false,
     val isV2Ray: Boolean = false
 ) {
-    SSH_DIRECT(0, "SSH Direct / Websocket", "Websocket", "Direct SSH or WebSocket payload injection", supportsPayload = true),
-    SSH_PROXY(1, "Websocket Proxy", "WS Proxy", "SSH routed through an HTTP remote proxy", supportsPayload = true),
-    SSL_TLS(2, "SSL/TLS (Stunnel)", "SSL/TLS", "Encrypted TLS handshake using SNI spoofing", supportsSni = true),
-    SSL_PAYLOAD(3, "Websocket SSL", "WS SSL", "TLS connection combined with custom HTTP payload", supportsPayload = true, supportsSni = true),
-    SSL_RP(4, "Websocket SSL Proxy", "WS SSL Proxy", "TLS proxy tunnel with custom payload headers", supportsPayload = true, supportsSni = true),
-    SLOWDNS(5, "SlowDNS (DNSTT)", "SlowDNS", "DNS-over-UDP tunneling with public key auth"),
-    SSH_SNI(6, "SSH SNI", "SSH SNI", "Direct SSH wrapped in custom SNI hostname", supportsSni = true),
+    SSH_DIRECT(0, "SSH Direct / Websocket", "SSH Direct", "Direct SSH or WebSocket payload injection", supportsPayload = true, requiresSsh = true),
+    SSH_PROXY(1, "SSH / Websocket Proxy", "SSH Proxy", "SSH routed through an HTTP remote proxy", supportsPayload = true, supportsProxy = true, requiresSsh = true),
+    SSL_TLS(2, "SSL/TLS (Stunnel)", "SSL/TLS", "Encrypted TLS handshake using SNI spoofing", supportsSni = true, requiresSsh = true),
+    SSL_PAYLOAD(3, "SSL / Websocket Payload", "SSL Payload", "TLS connection combined with custom HTTP payload", supportsPayload = true, supportsSni = true, requiresSsh = true),
+    SSL_RP(4, "SSL / Websocket Proxy", "SSL Proxy", "TLS proxy tunnel with custom payload headers", supportsPayload = true, supportsSni = true, supportsProxy = true, requiresSsh = true),
+    SLOWDNS(5, "SlowDNS (DNSTT)", "SlowDNS", "DNS-over-UDP tunneling with public key auth", requiresSsh = true),
+    SSH_SNI(6, "SSH SNI", "SSH SNI", "Direct SSH wrapped in custom SNI hostname", supportsSni = true, requiresSsh = true),
     HYSTERIA2(7, "Hysteria 2 (UDP)", "Hysteria 2", "High-throughput QUIC/UDP congestion tunnel"),
-    SSH_UDPGW(8, "SSH UDP (UDPGW)", "UDPGW", "SSH tunnel with UDP gateway forwarding"),
+    SSH_UDPGW(8, "SSH UDP (UDPGW)", "SSH UDP", "SSH tunnel with UDP gateway forwarding", requiresSsh = true),
     V2RAY(9, "V2Ray / Xray", "V2Ray", "Trojan, VLESS, VMess, and Shadowsocks profiles", isV2Ray = true);
 
     companion object {
@@ -154,6 +156,8 @@ data class V2RayProfile(
     val network: String = "tcp",
     val wsPath: String = "",
     val wsHost: String = "",
+    val xhttpMode: String = "",
+    val xhttpExtra: String = "",
     val grpcService: String = "",
     val grpcMode: String = "gun",
     val tcpHeaderType: String = "none",
@@ -213,6 +217,8 @@ data class V2RayProfile(
         put("network", network)
         put("wsPath", wsPath)
         put("wsHost", wsHost)
+        put("xhttpMode", xhttpMode)
+        put("xhttpExtra", xhttpExtra)
         put("grpcService", grpcService)
         put("grpcMode", grpcMode)
         put("tcpHeaderType", tcpHeaderType)
@@ -263,6 +269,8 @@ data class V2RayProfile(
             network = o.optString("network", "tcp"),
             wsPath = o.optString("wsPath", ""),
             wsHost = o.optString("wsHost", ""),
+            xhttpMode = o.optString("xhttpMode", ""),
+            xhttpExtra = o.optString("xhttpExtra", ""),
             grpcService = o.optString("grpcService", ""),
             grpcMode = o.optString("grpcMode", "gun"),
             tcpHeaderType = o.optString("tcpHeaderType", "none"),

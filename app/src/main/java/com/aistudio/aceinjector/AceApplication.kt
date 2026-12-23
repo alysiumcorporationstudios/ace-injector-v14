@@ -7,6 +7,7 @@ import com.nusantara.injector.MainApp
 import com.nusantara.injector.account.AccountManager
 import com.nusantara.injector.account.ConnectionTimeManager
 import com.nusantara.injector.account.SupabaseAccountClient
+import com.nusantara.injector.security.SecurityIntegrityChecker
 import com.nusantara.injector.util.CloudSyncManager
 import com.nusantara.injector.util.KillSwitchManager
 import com.nusantara.injector.util.NetState
@@ -22,6 +23,10 @@ import com.nusantara.mdevz.logger.SkStatus
 class AceApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        val integrity = SecurityIntegrityChecker.verifyIntegrity(this)
+        if (!integrity.valid) {
+            throw SecurityException("Unofficial/modified build detected: ${integrity.reason}")
+        }
         MainApp.attach(this)
         TrafficMonitor.appContext = applicationContext
 

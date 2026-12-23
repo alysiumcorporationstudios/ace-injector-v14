@@ -21,20 +21,28 @@ data class AdRuntimeState(
     val rewardedReady: Boolean = false,
     val rewardedLoading: Boolean = false,
     val rewardedShowing: Boolean = false,
+    val interstitialReady: Boolean = false,
+    val interstitialLoading: Boolean = false,
+    val interstitialShowing: Boolean = false,
     val lastMessage: String? = null
 )
 
 /**
- * Manages Unity Ads lifecycle, privacy consent metadata (GDPR/CCPA), and the
- * optional rewarded video placement (StateCraft). Defaults to test mode so
- * impressions and rewards can be safely verified before switching to live ads.
+ * Manages Unity Ads lifecycle, privacy consent metadata (GDPR/CCPA),
+ * auto-loaded interstitial ads with cooldown, and the optional rewarded
+ * video placement (StateCraft).
  */
 object UnityAdsManager {
     private const val TAG = "AceUnityAds"
     const val GAME_ID: String = BuildConfig.UNITY_GAME_ID
     const val BANNER_PLACEMENT_ID: String = BuildConfig.UNITY_BANNER_ID
+    const val INTERSTITIAL_PLACEMENT_ID: String = BuildConfig.UNITY_INTERSTITIAL_ID
     const val REWARDED_PLACEMENT_ID: String = BuildConfig.UNITY_REWARDED_ID
     const val TEST_MODE: Boolean = BuildConfig.UNITY_TEST_MODE
+    private const val INTERSTITIAL_COOLDOWN_MS = 90_000L
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastInterstitialShownMs: Long = 0L
 
     private val _state = MutableStateFlow(AdRuntimeState())
     val state: StateFlow<AdRuntimeState> = _state.asStateFlow()
@@ -58,15 +66,15 @@ object UnityAdsManager {
         applyPrivacyConsent(context, consentGranted)
         val current = _state.value
         if (current.initialized) {
-            if (!current.rewardedReady && !current.rewardedLoading) {
-                loadRewarded(onEvent)
-            }
+            if (!current.rewardedReady && !current.rewardedLoading) loadRewarded(onEvent)
+            if (!current.interstitialReady && !current.interstitialLoading) loadInterstitial()
             return
         }
         if (current.initializing || UnityAds.isInitialized) {
             if (UnityAds.isInitialized) {
                 _state.update { it.copy(initialized = true, initializing = false) }
-                loadRewarded(onEvent)
+                mainHandler.postDelayed({ loadRewarded(onEvent) }, 800L)
+                mainHandler.postDelayed({ loadInterstitial() }, 2500L)
             }
             return
         }
@@ -80,7 +88,9 @@ object UnityAdsManager {
                 override fun onInitializationComplete() {
                     _state.update { it.copy(initialized = true, initializing = false, lastMessage = null) }
                     onEvent("Ads ready")
-                    loadRewarded(onEvent)
+                    // Stagger fullscreen preloads so the inline banner request gets priority first.
+                    mainHandler.postDelayed({ loadRewarded(onEvent) }, 800L)
+                    mainHandler.postDelayed({ loadInterstitial() }, 2500L)
                 }
 
                 override fun onInitializationFailed(
@@ -92,6 +102,91 @@ object UnityAdsManager {
                         it.copy(initialized = false, initializing = false, lastMessage = detail)
                     }
                     onEvent("Ads unavailable right now")
+                }
+            }
+        )
+    }
+
+    fun loadInterstitial() {
+        if (!_state.value.initialized && !UnityAds.isInitialized) return
+        if (_state.value.interstitialLoading || INTERSTITIAL_PLACEMENT_ID.isBlank()) return
+        _state.update { it.copy(interstitialLoading = true, interstitialReady = false) }
+        UnityAds.load(
+            INTERSTITIAL_PLACEMENT_ID,
+            object : IUnityAdsLoadListener {
+                override fun onUnityAdsAdLoaded(placementId: String?) {
+                    _state.update { it.copy(interstitialLoading = false, interstitialReady = true) }
+                }
+
+                override fun onUnityAdsFailedToLoad(
+                    placementId: String?,
+                    error: UnityAds.UnityAdsLoadError?,
+                    message: String?
+                ) {
+                    _state.update { it.copy(interstitialLoading = false, interstitialReady = false) }
+                }
+            }
+        )
+    }
+
+    fun showInterstitialIfReady(
+        activity: Activity,
+        isPremium: Boolean,
+        onDone: () -> Unit = {}
+    ) {
+        if (isPremium) {
+            onDone()
+            return
+        }
+        val st = _state.value
+        val now = System.currentTimeMillis()
+        if (!st.initialized && !UnityAds.isInitialized) {
+            onDone()
+            return
+        }
+        if (st.interstitialShowing || st.rewardedShowing) {
+            onDone()
+            return
+        }
+        if (now - lastInterstitialShownMs < INTERSTITIAL_COOLDOWN_MS) {
+            onDone()
+            return
+        }
+        if (!st.interstitialReady) {
+            loadInterstitial()
+            onDone()
+            return
+        }
+        lastInterstitialShownMs = now
+        _state.update { it.copy(interstitialShowing = true, interstitialReady = false) }
+        UnityAds.show(
+            activity,
+            INTERSTITIAL_PLACEMENT_ID,
+            UnityAdsShowOptions(),
+            object : IUnityAdsShowListener {
+                override fun onUnityAdsShowFailure(
+                    placementId: String?,
+                    error: UnityAds.UnityAdsShowError?,
+                    message: String?
+                ) {
+                    _state.update { it.copy(interstitialShowing = false) }
+                    loadInterstitial()
+                    onDone()
+                }
+
+                override fun onUnityAdsShowStart(placementId: String?) {
+                    _state.update { it.copy(interstitialShowing = true) }
+                }
+
+                override fun onUnityAdsShowClick(placementId: String?) = Unit
+
+                override fun onUnityAdsShowComplete(
+                    placementId: String?,
+                    state: UnityAds.UnityAdsShowCompletionState?
+                ) {
+                    _state.update { it.copy(interstitialShowing = false) }
+                    loadInterstitial()
+                    onDone()
                 }
             }
         )

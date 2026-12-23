@@ -119,8 +119,27 @@ public class Settings implements SettingsConstants {
   }
 
   public String[] getFilterApps() {
-    String txt = mPrefs.getString(FILTER_APPS_LIST, "");
-    if (txt.isEmpty()) {
+    String txt = "";
+    try {
+      txt = mPrefs.getString(FILTER_APPS_LIST, "");
+    } catch (ClassCastException legacySet) {
+      try {
+        java.util.Set<String> set = mPrefs.getStringSet(FILTER_APPS_LIST, null);
+        if (set != null && !set.isEmpty()) {
+          StringBuilder sb = new StringBuilder();
+          for (String pkg : set) {
+            if (pkg == null || pkg.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(pkg.trim());
+          }
+          txt = sb.toString();
+        }
+        mPrefs.edit().putString(FILTER_APPS_LIST, txt).apply();
+      } catch (Throwable ignored) {
+        txt = "";
+      }
+    }
+    if (txt == null || txt.isEmpty()) {
       return new String[] {};
     } else {
       return txt.split("\n");

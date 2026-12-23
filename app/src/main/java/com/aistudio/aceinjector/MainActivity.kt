@@ -11,19 +11,28 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -34,14 +43,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -50,8 +67,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.aistudio.aceinjector.data.storage.AcePreferences
 import com.aistudio.aceinjector.ui.AceViewModel
 import com.aistudio.aceinjector.ui.components.AdPrivacyConsentDialog
+import com.aistudio.aceinjector.ui.components.ConfigMessageDialog
+import com.aistudio.aceinjector.ui.components.ImportPasswordDialog
+import com.aistudio.aceinjector.ui.components.SshCredentialsRequiredDialog
 import com.aistudio.aceinjector.ui.screens.AboutSecurityScreen
 import com.aistudio.aceinjector.ui.screens.AccountScreen
 import com.aistudio.aceinjector.ui.screens.AppLockScreen
@@ -120,6 +141,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val prefs = AcePreferences(this)
+        val launchOpenCount = if (savedInstanceState == null) {
+            prefs.incrementAppOpenCount()
+        } else {
+            // Avoid double-incrementing on configuration changes while still knowing current cycle.
+            getSharedPreferences("ace_injector_v14_prefs", MODE_PRIVATE).getInt("app_open_count", 1)
+        }
         com.nusantara.injector.account.PremiumPaywall.setHandler { _, feature, _ ->
             viewModel.emitToast("$feature requires ACE Premium")
             viewModel.requestOpenRoute(Routes.PREMIUM)
@@ -128,6 +156,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        viewModel.onAppResumed()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             val vpnPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult()
             ) { result ->
@@ -188,10 +226,82 @@ class MainActivity : ComponentActivity() {
                         viewModel = viewModel,
                         snackbarHostState = snackbarHostState
                     )
-                    if (state.showAdConsentDialog && !state.account.isPremium) {
+
+                    var welcomePending by rememberSaveable { mutableStateOf(!prefs.hasSeenWelcomePopup()) }
+                    var telegramPending by rememberSaveable { mutableStateOf(true) }
+                    var ratePending by rememberSaveable { mutableStateOf(launchOpenCount >= 2 && launchOpenCount % 2 == 0) }
+                    val showAdConsent = state.showAdConsentDialog && !state.account.isPremium
+
+                    val versionInfo = state.versionInfo
+                    val mustUpdate = versionInfo?.updateBlocked == true
+                    val showOptionalUpdate = versionInfo?.updateAvailable == true && !mustUpdate && !state.updateDismissedOptional
+
+                    if (mustUpdate && versionInfo != null) {
+                        UpdateRequiredDialog(
+                            info = versionInfo,
+                            checking = state.versionChecking,
+                            onUpdate = { openExternalUrl(versionInfo.downloadUrl) },
+                            onRetry = { viewModel.checkForAppUpdate(manual = true) },
+                            onDismiss = null
+                        )
+                    } else if (showOptionalUpdate && versionInfo != null) {
+                        UpdateRequiredDialog(
+                            info = versionInfo,
+                            checking = state.versionChecking,
+                            onUpdate = { openExternalUrl(versionInfo.downloadUrl) },
+                            onRetry = { viewModel.checkForAppUpdate(manual = true) },
+                            onDismiss = { viewModel.dismissOptionalUpdate() }
+                        )
+                    } else if (showAdConsent) {
                         AdPrivacyConsentDialog(
                             onAcceptPersonalized = { viewModel.saveAdConsent(granted = true) },
                             onUseContextual = { viewModel.saveAdConsent(granted = false) }
+                        )
+                    } else if (state.showSshRequiredDialog) {
+                        SshCredentialsRequiredDialog(
+                            methodTitle = state.settings.tunnelMethod.title,
+                            onOpenSettings = {
+                                viewModel.dismissSshRequiredDialog()
+                                viewModel.requestOpenRoute(Routes.SETTINGS)
+                                viewModel.emitToast("Tap SSH Credentials to configure")
+                            },
+                            onDismiss = { viewModel.dismissSshRequiredDialog() }
+                        )
+                    } else if (state.pendingImportRaw != null) {
+                        ImportPasswordDialog(
+                            errorText = state.pendingImportError,
+                            onDismiss = { viewModel.dismissImportPasswordDialog() },
+                            onSubmit = { pwd -> viewModel.submitImportPassword(pwd) }
+                        )
+                    } else if (state.pendingConfigMessage != null) {
+                        val (msgTitle, msgBody) = state.pendingConfigMessage!!
+                        ConfigMessageDialog(
+                            title = msgTitle,
+                            message = msgBody,
+                            onDismiss = { viewModel.dismissConfigMessageDialog() }
+                        )
+                    } else if (welcomePending) {
+                        WelcomeAboutDialog(
+                            onDismiss = {
+                                prefs.markWelcomePopupSeen()
+                                welcomePending = false
+                            }
+                        )
+                    } else if (telegramPending) {
+                        TelegramCommunityDialog(
+                            onJoin = {
+                                telegramPending = false
+                                openExternalUrl("https://t.me/AceInjectorVPN")
+                            },
+                            onDismiss = { telegramPending = false }
+                        )
+                    } else if (ratePending) {
+                        RateAppDialog(
+                            onRate = {
+                                ratePending = false
+                                openExternalUrl("https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android")
+                            },
+                            onDismiss = { ratePending = false }
                         )
                     }
                 }
@@ -234,6 +344,121 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private fun openExternalUrl(url: String) {
+        val uri = Uri.parse(url)
+        val ok = runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        }.isSuccess
+        if (!ok) {
+            viewModel.emitToast("Could not open link")
+        }
+    }
+}
+
+@Composable
+private fun WelcomeAboutDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+        title = { Text("Welcome to ACE Injector Pro") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "ACE Injector Pro is a multi-protocol VPN & tunneling tool supporting SSH Direct, WebSocket, SSL/Stunnel, SNI, V2Ray/Xray (including xhttp), SlowDNS, and UDPGW.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "Quick Start:\n• Pick a server or import an encrypted .acei config.\n• Choose your Tunnel Method and enter SSH credentials if required.\n• Tap Connect on Home to start the tunnel.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Developers: Toxic Dee Modder (Andile Mtolo) & Joe D'kota\nAlysium Corporation Studios ZA inc., South Africa\nalysium.corporation.studios@gmail.com",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("welcome_dialog_ok")
+            ) {
+                Text("Get Started")
+            }
+        }
+    )
+}
+
+@Composable
+private fun TelegramCommunityDialog(
+    onJoin: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Campaign, contentDescription = null) },
+        title = { Text("Join Our Telegram") },
+        text = {
+            Text(
+                "Stay updated with the latest ACE Injector Pro releases, configs, tweaks, and community support on Telegram.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onJoin,
+                modifier = Modifier.testTag("telegram_dialog_join")
+            ) {
+                Text("Join Telegram")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("telegram_dialog_close")
+            ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun RateAppDialog(
+    onRate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Star, contentDescription = null) },
+        title = { Text("Rate ACE Injector Pro") },
+        text = {
+            Text(
+                "Enjoying ACE Injector Pro? Take a moment to leave a rating and review on Uptodown — your feedback helps us improve!",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onRate,
+                modifier = Modifier.testTag("rate_dialog_confirm")
+            ) {
+                Text("Rate Now")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("rate_dialog_later")
+            ) {
+                Text("Later")
+            }
+        }
+    )
 }
 
 @Composable
@@ -486,6 +711,9 @@ private fun AceAppShell(
                         }
                         composable(Routes.ABOUT) {
                             AboutSecurityScreen(
+                                checkingUpdate = state.versionChecking,
+                                versionStatusText = state.versionStatusText,
+                                onCheckUpdate = { viewModel.checkForAppUpdate(manual = true) },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -494,4 +722,60 @@ private fun AceAppShell(
             }
         }
     }
+}
+
+@Composable
+private fun UpdateRequiredDialog(
+    info: com.aistudio.aceinjector.data.remote.SupabaseClient.AppVersionInfo,
+    checking: Boolean,
+    onUpdate: () -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: (() -> Unit)?
+) {
+    val mandatory = onDismiss == null
+    AlertDialog(
+        onDismissRequest = { onDismiss?.invoke() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = !mandatory,
+            dismissOnClickOutside = !mandatory
+        ),
+        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+        title = { Text(info.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(info.message, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Installed: v${BuildConfig.VERSION_NAME} • Latest: v${info.latestVersion}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onUpdate,
+                modifier = Modifier.testTag("update_now_button")
+            ) {
+                Text("Update Now")
+            }
+        },
+        dismissButton = {
+            if (mandatory) {
+                TextButton(
+                    onClick = onRetry,
+                    enabled = !checking,
+                    modifier = Modifier.testTag("update_recheck_button")
+                ) {
+                    Text(if (checking) "Checking…" else "Check Again")
+                }
+            } else {
+                TextButton(
+                    onClick = { onDismiss?.invoke() },
+                    modifier = Modifier.testTag("update_later_button")
+                ) {
+                    Text("Later")
+                }
+            }
+        }
+    )
 }

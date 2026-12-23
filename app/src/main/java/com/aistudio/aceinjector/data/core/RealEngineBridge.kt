@@ -72,6 +72,7 @@ object RealEngineBridge {
             if (s.customPayload && s.payload.isNotBlank()) s.payload else SettingsConstants.PAYLOAD_DEFAULT
         )
         priv.putBoolean(SettingsConstants.PROXY_USAR_DEFAULT_PAYLOAD, !s.customPayload)
+        priv.putBoolean(SettingsConstants.CONFIG_PROTEGER_KEY, s.configLocked)
 
         // SlowDNS & UDPGW
         priv.putString(SettingsConstants.NAMESERVER_KEY, s.slowDnsNs.trim())
@@ -102,10 +103,15 @@ object RealEngineBridge {
             pub.putString(SettingsConstants.DNSRESOLVER_KEY2, s.dnsSecondary.trim())
         }
 
-        // Split tunneling (per-app proxy)
-        pub.putBoolean(SettingsConstants.FILTER_APPS, s.splitApps.isNotEmpty())
+        // Split tunneling (per-app proxy) — engine expects newline-separated String, not StringSet
+        val filterEnabled = s.splitApps.isNotEmpty()
+        val filterAppsStr = s.splitApps.joinToString("\n")
+        pub.putBoolean(SettingsConstants.FILTER_APPS, filterEnabled)
         pub.putBoolean(SettingsConstants.FILTER_BYPASS_MODE, s.splitBypassMode)
-        pub.putStringSet(SettingsConstants.FILTER_APPS_LIST, s.splitApps)
+        pub.putString(SettingsConstants.FILTER_APPS_LIST, filterAppsStr)
+        priv.putBoolean(SettingsConstants.FILTER_APPS, filterEnabled)
+        priv.putBoolean(SettingsConstants.FILTER_BYPASS_MODE, s.splitBypassMode)
+        priv.putString(SettingsConstants.FILTER_APPS_LIST, filterAppsStr)
 
         // Advanced flags
         pub.putBoolean(SettingsConstants.SSH_COMPRESSION, s.dataCompression)
@@ -136,6 +142,8 @@ object RealEngineBridge {
         network = p.network
         wsPath = p.wsPath
         wsHost = p.wsHost
+        xhttpMode = p.xhttpMode
+        xhttpExtra = p.xhttpExtra
         grpcService = p.grpcService
         grpcMode = p.grpcMode
         tcpHeaderType = p.tcpHeaderType

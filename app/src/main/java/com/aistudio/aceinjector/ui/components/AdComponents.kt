@@ -45,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,8 +72,9 @@ private fun Context.findActivity(): Activity? {
 
 /**
  * Inline Unity banner card placed cleanly between content cards.
- * Collapses gracefully when the user is on ACE Premium, ads are not initialized,
- * or the banner placement fails to load.
+ * Keeps the BannerView attached and measured at full 320x50dp bounds even while
+ * unloaded (using zero reported layout height + clipToBounds) so Unity's WebView
+ * finishes rendering without leaving a stuck "Loading ad…" box on screen.
  */
 @Composable
 fun AceInlineBannerCard(
@@ -84,7 +87,10 @@ fun AceInlineBannerCard(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() } ?: return
     var loaded by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    val retryCountRef = remember { intArrayOf(0) }
+    val loadingRef = remember { booleanArrayOf(false) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val maxRetries = 3
 
     val bannerView = remember(activity) {
         runCatching {
@@ -92,97 +98,200 @@ fun AceInlineBannerCard(
                 activity,
                 UnityAdsManager.BANNER_PLACEMENT_ID,
                 UnityBannerSize(320, 50)
-            ).apply {
-                listener = object : BannerView.IListener {
-                    override fun onBannerLoaded(bannerAdView: BannerView) {
-                        activity.runOnUiThread {
-                            loaded = true
-                            failed = false
-                        }
-                    }
-
-                    override fun onBannerShown(bannerAdView: BannerView) {
-                        activity.runOnUiThread {
-                            loaded = true
-                        }
-                    }
-
-                    override fun onBannerClick(bannerAdView: BannerView) = Unit
-
-                    override fun onBannerFailedToLoad(bannerAdView: BannerView, errorInfo: BannerErrorInfo) {
-                        activity.runOnUiThread {
-                            failed = true
-                            loaded = false
-                        }
-                    }
-
-                    override fun onBannerLeftApplication(bannerAdView: BannerView) = Unit
-                }
-            }
+            )
+        }.onFailure {
+            android.util.Log.w("AceUnityAds", "BannerView creation failed: ${it.message}")
         }.getOrNull()
     } ?: return
 
     DisposableEffect(bannerView) {
-        runCatching { bannerView.load() }
+        var disposed = false
+        var triggerLoad: (() -> Unit)? = null
+
+        val timeoutRunnable = Runnable {
+            if (!disposed && loadingRef[0] && !loaded) {
+                loadingRef[0] = false
+                android.util.Log.w("AceUnityAds", "Banner load timed out (${retryCountRef[0]}/$maxRetries)")
+                if (retryCountRef[0] < maxRetries) {
+                    retryCountRef[0] += 1
+                    mainHandler.postDelayed({ triggerLoad?.invoke() }, 20_000L)
+                }
+            }
+        }
+
+        val retryRunnable = Runnable {
+            if (!disposed) {
+                triggerLoad?.invoke()
+            }
+        }
+
+        triggerLoad = {
+            val adState = UnityAdsManager.state.value
+            if (!disposed && !loadingRef[0] && !adState.interstitialShowing && !adState.rewardedShowing) {
+                loadingRef[0] = true
+                mainHandler.removeCallbacks(timeoutRunnable)
+                mainHandler.postDelayed(timeoutRunnable, 15_000L)
+                android.util.Log.d("AceUnityAds", "Loading banner: ${UnityAdsManager.BANNER_PLACEMENT_ID}")
+                runCatching { bannerView.load() }.onFailure {
+                    loadingRef[0] = false
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    android.util.Log.w("AceUnityAds", "Banner load threw: ${it.message}")
+                }
+            } else if (!disposed && (adState.interstitialShowing || adState.rewardedShowing)) {
+                mainHandler.removeCallbacks(retryRunnable)
+                mainHandler.postDelayed(retryRunnable, 5_000L)
+            }
+        }
+
+        bannerView.listener = object : BannerView.IListener {
+            override fun onBannerLoaded(bannerAdView: BannerView) {
+                loadingRef[0] = false
+                retryCountRef[0] = 0
+                mainHandler.removeCallbacks(timeoutRunnable)
+                mainHandler.removeCallbacks(retryRunnable)
+                android.util.Log.d("AceUnityAds", "Banner loaded: ${bannerAdView.placementId}")
+                activity.runOnUiThread {
+                    if (!disposed) loaded = true
+                }
+            }
+
+            override fun onBannerShown(bannerAdView: BannerView) {
+                loadingRef[0] = false
+                mainHandler.removeCallbacks(timeoutRunnable)
+                android.util.Log.d("AceUnityAds", "Banner shown: ${bannerAdView.placementId}")
+                activity.runOnUiThread {
+                    if (!disposed) loaded = true
+                }
+            }
+
+            override fun onBannerClick(bannerAdView: BannerView) = Unit
+
+            override fun onBannerFailedToLoad(bannerAdView: BannerView, errorInfo: BannerErrorInfo) {
+                loadingRef[0] = false
+                mainHandler.removeCallbacks(timeoutRunnable)
+                android.util.Log.w(
+                    "AceUnityAds",
+                    "Banner failed (${errorInfo.errorCode}): ${errorInfo.errorMessage}"
+                )
+                activity.runOnUiThread {
+                    if (!disposed) {
+                        loaded = false
+                        if (retryCountRef[0] < maxRetries) {
+                            retryCountRef[0] += 1
+                            mainHandler.removeCallbacks(retryRunnable)
+                            mainHandler.postDelayed(retryRunnable, 20_000L)
+                        }
+                    }
+                }
+            }
+
+            override fun onBannerLeftApplication(bannerAdView: BannerView) = Unit
+        }
+
+        val attachListener = object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {
+                if (!loaded && !loadingRef[0]) {
+                    v.post { triggerLoad?.invoke() }
+                }
+            }
+
+            override fun onViewDetachedFromWindow(v: android.view.View) = Unit
+        }
+        bannerView.addOnAttachStateChangeListener(attachListener)
+        if (bannerView.isAttachedToWindow) {
+            bannerView.post { triggerLoad?.invoke() }
+        }
+
         onDispose {
+            disposed = true
+            bannerView.removeOnAttachStateChangeListener(attachListener)
+            mainHandler.removeCallbacks(timeoutRunnable)
+            mainHandler.removeCallbacks(retryRunnable)
+            runCatching { bannerView.listener = null }
             runCatching { bannerView.destroy() }
         }
     }
 
     val shape = RoundedCornerShape(14.dp)
-    AnimatedVisibility(
-        visible = loaded && !failed,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut()
+    val bannerWidthPx = remember(activity) {
+        android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_DIP,
+            320f,
+            activity.resources.displayMetrics
+        ).toInt()
+    }
+    val bannerHeightPx = remember(activity) {
+        android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_DIP,
+            50f,
+            activity.resources.displayMetrics
+        ).toInt()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (loaded) {
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, 0)
+                    }
+                } else {
+                    // Stay attached and laid out at 320x50dp so Unity finishes loading,
+                    // without reserving blank space or showing a stuck "Loading ad…" card.
+                    layout(0, 0) {
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+            }
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .testTag("unity_banner_card"),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, MaterialTheme.colorScheme.outline, shape)
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag("unity_banner_card"),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                AceChip(
-                    label = "AD",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-                Text(
-                    text = "Sponsored",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Box(
+            AceChip(
+                label = "AD",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+            Text(
+                text = "Sponsored",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        val params = FrameLayout.LayoutParams(
+                            bannerWidthPx,
+                            bannerHeightPx,
+                            Gravity.CENTER
+                        )
+                        (bannerView.parent as? android.view.ViewGroup)?.removeView(bannerView)
+                        addView(bannerView, params)
+                    }
+                },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        FrameLayout(ctx).apply {
-                            val params = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                                FrameLayout.LayoutParams.WRAP_CONTENT,
-                                Gravity.CENTER
-                            )
-                            (bannerView.parent as? FrameLayout)?.removeView(bannerView)
-                            addView(bannerView, params)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+                    .width(320.dp)
+                    .height(50.dp)
+            )
         }
     }
 }
@@ -304,7 +413,7 @@ fun AdPrivacyConsentDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "ACE Injector shows ads to support free VPN time and optional +30 minute video rewards. ACE Premium stays completely ad-free.",
+                    "ACE Injector Pro shows ads to support free VPN time and optional +30 minute video rewards. ACE Premium stays completely ad-free.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(

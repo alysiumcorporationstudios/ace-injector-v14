@@ -1,22 +1,22 @@
-This file contains the license for SocksHttp, a free software project to
-provide anonymity on the Internet from a Google Android smartphone.
+This file contains the license for ACE Injector Pro, an Android multi-protocol
+tunnel client developed by Toxic Dee Modder (Andile Mtolo) & Joe D'kota.
 
-It also lists the licenses for other components used by SocksHttp, including 
+It also lists the licenses for other components used by ACE Injector Pro, including
 Trilead SSH2, BadVpn Tun2Socks and Material Icons.
 
 If you got this file as a part of a larger bundle, there may be other
 license terms that you should be aware of.
 
 ===============================================================================
-<strong>END-USER LICENSE AGREEMENT (EULA)</strong>
-<div id="legal">By downloading any application from SlipkProjects (here after referered to as "us"),
-installing or using this application (software) or any portion thereof (SocksHttp), you indicate your acceptance of these terms.
+END-USER LICENSE AGREEMENT (EULA)
+By downloading any application from Alysium Corporation Studios ZA inc. (here after referred to as "us"),
+installing or using this application (software) or any portion thereof (ACE Injector Pro), you indicate your acceptance of these terms.
 If you do not accept these terms, do not install or use the software.
 
-The software (SocksHttp) and any updates to it are provided "as is" and you bear the risk of using it.
+The software (ACE Injector Pro) and any updates to it are provided "as is" and you bear the risk of using it.
 
-<strong>NO LIABILITY FOR CONSEQUENTIAL DAMAGES</strong>
-In no event shall SlipkProjects (its officers, directors, employees or agents) be liable to you for any consequential, special, incidental or indirect damages of any kind arising out of the delivery, performance (including damages for loss of business profits, business interruption, loss of business information, lost savings, or other economic damage and the like) or use of the SOFTWARE.
+NO LIABILITY FOR CONSEQUENTIAL DAMAGES
+In no event shall Alysium Corporation Studios ZA inc. (its officers, directors, employees or agents) be liable to you for any consequential, special, incidental or indirect damages of any kind arising out of the delivery, performance (including damages for loss of business profits, business interruption, loss of business information, lost savings, or other economic damage and the like) or use of the SOFTWARE.
 The author specifically disclaims all warranties, expressed or implied.
 
 This software was written with care, but no one warrants that the software is error-free.
@@ -26,11 +26,11 @@ You may distribute copies of the software to others, so long as this disclaimer 
 
 You may not use this software in actions, which infringe any law of your country, international laws or entity.
 
-<strong>TECHNICAL SUPPORT</strong>
-SlipkProjects shall provide technical support at their own discretion, without any guarantees or declarations.
+TECHNICAL SUPPORT
+Alysium Corporation Studios ZA inc. (alysium.corporation.studios@gmail.com) shall provide technical support at their own discretion, without any guarantees or declarations.
 
-<strong>OWNERSHIP</strong>
-The software is owned and copyrighted by SlipkProjects. Your license confers no title or ownership in the software and should not be construed as a sale of any right in the software.
+OWNERSHIP
+The software is owned and copyrighted by Alysium Corporation Studios ZA inc. (Toxic Dee Modder (Andile Mtolo) & Joe D'kota). Your license confers no title or ownership in the software and should not be construed as a sale of any right in the software.
 
 <strong>REVERSE ENGINEERING</strong>
 You may not decompile or otherwise reverse-engineer any part of the software.
@@ -44,7 +44,7 @@ You hereby agree to indemnify, defend and hold us, our subsidiaries, parent corp
 ******
 
 ===============================================================================
-SocksHttp also includes Material Icons: https://github.com/google/material-design-icons
+ACE Injector Pro also includes Material Icons: https://github.com/google/material-design-icons
 
 Copyright 2020 Google Inc.
 
@@ -63,7 +63,7 @@ limitations under the License.
 ******
 
 ===============================================================================
-SocksHttp also includes Trilead SSH-2: https://github.com/jenkinsci/trilead-ssh2
+ACE Injector Pro also includes Trilead SSH-2: https://github.com/jenkinsci/trilead-ssh2
 
  Copyright (c) 2007-2008 Trilead AG (http://www.trilead.com)
 
@@ -156,7 +156,7 @@ THE SOFTWARE.
 ******
 
 ===============================================================================
-SocksHttp also includes BadVPN tun2socks: https://github.com/ambrop72/badvpn
+ACE Injector Pro also includes BadVPN tun2socks: https://github.com/ambrop72/badvpn
 
 Copyright (c) 2009, Ambroz Bizjak <ambrop7@gmail.com>
 All rights reserved.

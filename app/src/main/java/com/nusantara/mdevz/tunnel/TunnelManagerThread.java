@@ -10,6 +10,7 @@ import android.net.ProxyInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.preference.PreferenceManager;
+import androidx.core.content.ContextCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import android.util.Log;
 import android.widget.Toast;
@@ -114,10 +115,11 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
           break;
         }
       } catch (Exception e) {
-        String reason = e.getMessage() != null && !e.getMessage().trim().isEmpty()
+        String rawReason = e.getMessage() != null && !e.getMessage().trim().isEmpty()
             ? e.getMessage().trim() : e.getClass().getSimpleName();
+        String reason = SkStatus.isConfigProtected() ? SkStatus.redactSensitive(rawReason) : rawReason;
 
-        if (isV2Ray && !retryable(reason)) {
+        if (isV2Ray && !retryable(rawReason)) {
           if (!com.nusantara.injector.v2ray.AceV2RayBridge.wasFailureLogged()) {
             SkStatus.logError("<strong>Failed: " + reason + " — not retrying</strong>");
           }
@@ -129,16 +131,16 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
         if (isHysteria2Type()) {
           // always show the core's real reason (it was hidden before)
           SkStatus.logError("<strong>Hysteria 2 failed: " + reason + "</strong>");
-          if (!retryable(reason)
-              || reason.toLowerCase(java.util.Locale.US).contains("wrong udp password")) {
+          if (!retryable(rawReason)
+              || rawReason.toLowerCase(java.util.Locale.US).contains("wrong udp password")) {
             SkStatus.updateStateString(SkStatus.SSH_DESCONECTADO, "Disconnected");
             closeSSH();
             break;
           }
         }
 
-        SkStatus
-            .logError("<strong>" + mContext.getString(R.string.state_disconnected) + "</strong>");
+        SkStatus.logError("<strong>" + mContext.getString(R.string.state_disconnected)
+            + "</strong> (" + reason + ")");
         closeSSH();
 
         tries++;
@@ -1224,10 +1226,18 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
 
     String[] m_dnsResolvers = null;
     if (m_dnsForward) {
-      m_dnsResolvers = new String[] { mConfig.getVpnDnsResolver1(), mConfig.getVpnDnsResolver2() };
+      String r1 = mConfig.getVpnDnsResolver1();
+      String r2 = mConfig.getVpnDnsResolver2();
+      String dns1 = (r1 != null && !r1.trim().isEmpty()) ? r1.trim() : "8.8.8.8";
+      String dns2 = (r2 != null && !r2.trim().isEmpty()) ? r2.trim() : (dns1.equals("8.8.8.8") ? "8.8.4.4" : "8.8.8.8");
+      m_dnsResolvers = new String[] { dns1, dns2 };
     } else {
       List<String> lista = VpnUtils.getNetworkDnsServer(mContext);
-      m_dnsResolvers = new String[] { lista.get(0), lista.get(1) };
+      String dns1 = (lista != null && lista.size() > 0 && lista.get(0) != null && !lista.get(0).trim().isEmpty())
+          ? lista.get(0).trim() : "8.8.8.8";
+      String dns2 = (lista != null && lista.size() > 1 && lista.get(1) != null && !lista.get(1).trim().isEmpty())
+          ? lista.get(1).trim() : (dns1.equals("8.8.8.8") ? "8.8.4.4" : "8.8.8.8");
+      m_dnsResolvers = new String[] { dns1, dns2 };
     }
 
     if (isServiceVpnRunning()) {
@@ -1252,10 +1262,17 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
     settings.mUseHevTunnel = m_useHevTunnel;
     startTunnelVpn.putExtra(TunnelVpnManager.VPN_SETTINGS, settings);
 
-    if (mContext.startService(startTunnelVpn) == null) {
-      SkStatus.logInfo("failed to start tunnel vpn service");
-
-      throw new IOException("Vpn Service failed to start");
+    try {
+      ContextCompat.startForegroundService(mContext, startTunnelVpn);
+    } catch (Throwable t) {
+      try {
+        if (mContext.startService(startTunnelVpn) == null) {
+          SkStatus.logInfo("failed to start tunnel vpn service");
+          throw new IOException("Vpn Service failed to start");
+        }
+      } catch (Throwable t2) {
+        throw new IOException("Vpn Service failed to start: " + t2.getMessage(), t2);
+      }
     }
 
     TunnelState.getTunnelState().setStartingTunnelManager();

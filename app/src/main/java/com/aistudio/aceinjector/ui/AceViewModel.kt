@@ -8,10 +8,12 @@ import androidx.lifecycle.viewModelScope
 import android.net.Uri
 import com.aistudio.aceinjector.ads.AdRuntimeState
 import com.aistudio.aceinjector.ads.UnityAdsManager
+import com.aistudio.aceinjector.data.core.AceConfigCodec
 import com.aistudio.aceinjector.data.core.HostProbe
 import com.aistudio.aceinjector.data.core.NetworkInspector
 import com.aistudio.aceinjector.data.core.RealEngineBridge
 import com.aistudio.aceinjector.data.core.V2RayLinkParser
+import com.aistudio.aceinjector.ui.components.ExportConfigOptions
 import com.aistudio.aceinjector.data.model.AccountProfile
 import com.aistudio.aceinjector.data.model.ChatMessage
 import com.aistudio.aceinjector.data.model.CommunityPost
@@ -38,6 +40,7 @@ import com.aistudio.aceinjector.ui.theme.NightModeOption
 import com.nusantara.injector.account.AccountManager
 import com.nusantara.injector.account.ConnectionTimeManager
 import com.nusantara.injector.adapter.LogsAdapter
+import com.nusantara.injector.util.NotificationPollService
 import com.nusantara.injector.util.TrafficMonitor
 import com.nusantara.mdevz.logger.ConnectionStatus
 import com.nusantara.mdevz.logger.LogItem
@@ -95,7 +98,15 @@ data class AceUiState(
     val supabaseConfigured: Boolean = false,
     val adState: AdRuntimeState = AdRuntimeState(),
     val showAdConsentDialog: Boolean = false,
-    val rewardedCooldownRemainingSec: Int = 0
+    val rewardedCooldownRemainingSec: Int = 0,
+    val showSshRequiredDialog: Boolean = false,
+    val pendingImportRaw: String? = null,
+    val pendingImportError: String? = null,
+    val pendingConfigMessage: Pair<String, String>? = null,
+    val versionInfo: SupabaseClient.AppVersionInfo? = null,
+    val versionChecking: Boolean = false,
+    val versionStatusText: String? = null,
+    val updateDismissedOptional: Boolean = false
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -130,11 +141,13 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     private var trafficJob: Job? = null
     private var cooldownJob: Job? = null
+    private var notifPollJob: Job? = null
     private var warned5 = false
     private var warned2 = false
     private var sessionStartMs = 0L
     private var lastDownBytes = 0L
     private var lastUpBytes = 0L
+    private var lastVersionCheckMs = 0L
 
     private val coreStateListener = SkStatus.StateListener { _, logMessage, _, level, _ ->
         val mapped = RealEngineBridge.mapStatus(level)
@@ -176,7 +189,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             startTrafficMonitorLoop()
         }
 
-        addLog(LogLevel.INFO, "ACE Injector v14 initialized")
+        addLog(LogLevel.INFO, "ACE Injector Pro v14 initialized")
         if (!supabase.isConfigured) {
             addLog(LogLevel.WARNING, "Supabase keys not set — online sync disabled")
         }
@@ -211,6 +224,115 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         startCooldownTickerIfNeeded()
+        startForegroundNotifPolling()
+        if (supabase.isConfigured) {
+            checkForAppUpdate(manual = false)
+        }
+    }
+
+    private fun startForegroundNotifPolling() {
+        notifPollJob?.cancel()
+        notifPollJob = viewModelScope.launch {
+            while (true) {
+                delay(45_000L)
+                if (!_state.value.settings.batterySaver && supabase.isConfigured) {
+                    refreshNotificationsQuietly()
+                }
+            }
+        }
+    }
+
+    fun onAppResumed() {
+        refreshNetwork()
+        syncPrefsState()
+        if (supabase.isConfigured) {
+            refreshNotificationsQuietly()
+            runCatching { NotificationPollService.schedule(getApplication()) }
+            val now = System.currentTimeMillis()
+            if (now - lastVersionCheckMs > 5 * 60_000L || _state.value.versionInfo?.updateBlocked == true) {
+                checkForAppUpdate(manual = false)
+            }
+        }
+    }
+
+    fun checkForAppUpdate(manual: Boolean) {
+        if (!supabase.isConfigured) {
+            if (manual) {
+                _state.update { it.copy(versionStatusText = "Supabase backend not configured") }
+                emitToast("Supabase backend not configured")
+            }
+            return
+        }
+        if (_state.value.versionChecking) return
+        lastVersionCheckMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    versionChecking = true,
+                    versionStatusText = if (manual) "Checking for updates…" else it.versionStatusText
+                )
+            }
+            val result = supabase.fetchAppVersion()
+            result.onSuccess { info ->
+                if (info == null) {
+                    _state.update {
+                        it.copy(
+                            versionChecking = false,
+                            versionInfo = null,
+                            versionStatusText = "You're on the latest version (${com.aistudio.aceinjector.BuildConfig.VERSION_NAME})"
+                        )
+                    }
+                    if (manual) emitToast("No update record found — you're up to date")
+                    return@onSuccess
+                }
+                val statusMsg = when {
+                    info.updateBlocked -> "Update required: v${info.latestVersion} (current v${com.aistudio.aceinjector.BuildConfig.VERSION_NAME})"
+                    info.updateAvailable -> "Update available: v${info.latestVersion}"
+                    else -> "Up to date (v${com.aistudio.aceinjector.BuildConfig.VERSION_NAME})"
+                }
+                _state.update {
+                    it.copy(
+                        versionChecking = false,
+                        versionInfo = info,
+                        versionStatusText = statusMsg,
+                        updateDismissedOptional = if (manual) false else it.updateDismissedOptional
+                    )
+                }
+                if (manual) {
+                    emitToast(statusMsg)
+                } else if (info.updateBlocked) {
+                    addLog(LogLevel.WARNING, "Mandatory update required: v${info.latestVersion}")
+                }
+            }.onFailure { err ->
+                val raw = err.message.orEmpty()
+                val missingTable = raw.contains("404") || raw.contains("PGRST205") || raw.contains("app_versions")
+                val msg = if (missingTable) {
+                    "Version check table not created in Supabase yet"
+                } else {
+                    "Could not check for updates"
+                }
+                _state.update {
+                    it.copy(
+                        versionChecking = false,
+                        versionStatusText = if (manual) msg else it.versionStatusText
+                    )
+                }
+                if (manual) emitToast(msg)
+            }
+        }
+    }
+
+    fun dismissOptionalUpdate() {
+        _state.update { it.copy(updateDismissedOptional = true) }
+    }
+
+    private fun refreshNotificationsQuietly() {
+        viewModelScope.launch {
+            val res = supabase.fetchNotifications()
+            if (res.isSuccess) {
+                _state.update { it.copy(notifications = res.getOrThrow()) }
+            }
+        }
     }
 
     override fun onCleared() {
@@ -443,9 +565,43 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun activeProfileLocked(): Boolean {
+        val st = _state.value
+        if (st.settings.configLocked) return true
+        if (st.settings.tunnelMethod == TunnelMethod.V2RAY) {
+            val active = st.v2rayProfiles.find { it.id == st.settings.activeV2RayId }
+            return active?.locked == true
+        }
+        return false
+    }
+
+    private fun currentSensitiveStrings(): List<String> {
+        val st = _state.value
+        val s = st.settings
+        val list = mutableListOf<String>()
+        if (s.sshHost.isNotBlank()) list += s.sshHost
+        if (s.sshUsername.isNotBlank()) list += s.sshUsername
+        if (s.sshPassword.isNotBlank()) list += s.sshPassword
+        if (s.sniHost.isNotBlank()) list += s.sniHost
+        if (s.proxyHost.isNotBlank()) list += s.proxyHost
+        if (s.payload.isNotBlank()) list += s.payload
+        if (s.slowDnsNs.isNotBlank()) list += s.slowDnsNs
+        if (s.slowDnsServer.isNotBlank()) list += s.slowDnsServer
+        if (s.hy2Endpoint.isNotBlank()) list += s.hy2Endpoint
+        st.v2rayProfiles.find { it.id == s.activeV2RayId }?.let { vp ->
+            if (vp.address.isNotBlank()) list += vp.address
+            if (vp.secret.isNotBlank()) list += vp.secret
+            if (vp.sni.isNotBlank()) list += vp.sni
+            if (vp.wsHost.isNotBlank()) list += vp.wsHost
+        }
+        return list
+    }
+
     fun addLog(level: LogLevel, rawMessage: String) {
-        val msg = if (_state.value.settings.redactLogs) {
-            NetworkInspector.redactSecrets(rawMessage)
+        val locked = activeProfileLocked()
+        val msg = if (_state.value.settings.redactLogs || locked) {
+            val base = if (locked) currentSensitiveStrings() else emptyList()
+            NetworkInspector.redactSecrets(rawMessage, base)
         } else rawMessage
         val entry = LogEntry(
             id = logSeq.getAndIncrement(),
@@ -473,6 +629,11 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         val ctx = getApplication<Application>()
         if (st.connectionState.isActive) return
+        if (st.versionInfo?.updateBlocked == true) {
+            emitToast("Please update to v${st.versionInfo.latestVersion} to continue.")
+            addLog(LogLevel.ERROR, "Connect blocked: app update required")
+            return
+        }
         if (!canConnect()) {
             emitToast("Free connection time finished. Go unlimited with ACE Premium.")
             addLog(LogLevel.WARNING, "Connect blocked: free time limit reached")
@@ -491,6 +652,20 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             if (activeProfile == null) {
                 emitToast("Select or import a V2Ray profile first.")
                 addLog(LogLevel.WARNING, "Connect blocked: no active V2Ray profile")
+                return
+            }
+            if (activeProfile.isExpired) {
+                emitToast("Active V2Ray profile has expired.")
+                addLog(LogLevel.ERROR, "Connect blocked: V2Ray profile expired")
+                return
+            }
+        } else if (st.settings.tunnelMethod.requiresSsh && !st.settings.configLocked) {
+            val missingCreds = st.settings.sshHost.isBlank() ||
+                st.settings.sshUsername.isBlank() ||
+                st.settings.sshPassword.isBlank()
+            if (missingCreds) {
+                _state.update { it.copy(showSshRequiredDialog = true) }
+                addLog(LogLevel.WARNING, "Connect blocked: SSH credentials required")
                 return
             }
         } else if (st.settings.tunnelMethod != TunnelMethod.HYSTERIA2 && st.settings.sshHost.isBlank()) {
@@ -575,11 +750,27 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         addLog(LogLevel.INFO, reason ?: "Tunnel disconnected")
     }
 
+    fun dismissSshRequiredDialog() {
+        _state.update { it.copy(showSshRequiredDialog = false) }
+    }
+
+    fun dismissImportPasswordDialog() {
+        _state.update { it.copy(pendingImportRaw = null, pendingImportError = null) }
+    }
+
+    fun dismissConfigMessageDialog() {
+        _state.update { it.copy(pendingConfigMessage = null) }
+    }
+
     // ---- Tunnel & main config edits ----
     fun updateTunnelMethod(method: TunnelMethod) {
         prefs.update { putInt("tunnel_method", method.id) }
         syncPrefsState()
         addLog(LogLevel.INFO, "Tunnel method set to ${method.title}")
+        val s = _state.value.settings
+        if (method.requiresSsh && !s.configLocked && (s.sshHost.isBlank() || s.sshUsername.isBlank() || s.sshPassword.isBlank())) {
+            _state.update { it.copy(showSshRequiredDialog = true) }
+        }
     }
 
     fun updatePayload(payload: String) {
@@ -1127,15 +1318,80 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         emitToast("Usage history cleared")
     }
 
-    fun exportConfigJson(): String = prefs.exportConfigJson()
+    fun exportConfigJson(options: ExportConfigOptions? = null): String =
+        if (options == null) {
+            prefs.exportConfigJson()
+        } else {
+            prefs.exportConfigJson(
+                methodOverride = options.method,
+                nameOverride = options.name,
+                lockedOverride = options.locked,
+                password = options.password,
+                expiresAtMsOverride = options.expiresAtMs,
+                messageOverride = options.message
+            )
+        }
 
-    fun importConfigJson(raw: String) {
-        val res = prefs.importConfigJson(raw)
+    fun importConfigJson(raw: String, password: String? = null) {
+        val (status, applied) = prefs.importConfigWithStatus(raw, password)
+        when (status) {
+            is AceConfigCodec.DecodeResult.NeedsPassword -> {
+                _state.update {
+                    it.copy(
+                        pendingImportRaw = raw,
+                        pendingImportError = if (password != null) "Please enter a password." else null
+                    )
+                }
+            }
+            is AceConfigCodec.DecodeResult.Error -> {
+                if (_state.value.pendingImportRaw != null) {
+                    _state.update { it.copy(pendingImportError = status.message) }
+                } else {
+                    emitToast(status.message)
+                    addLog(LogLevel.ERROR, "Import failed: ${status.message}")
+                }
+            }
+            is AceConfigCodec.DecodeResult.Success -> {
+                syncPrefsState()
+                val label = applied?.label ?: "configuration"
+                val msg = applied?.message.orEmpty()
+                _state.update {
+                    it.copy(
+                        pendingImportRaw = null,
+                        pendingImportError = null,
+                        pendingConfigMessage = if (msg.isNotBlank()) label to msg else null
+                    )
+                }
+                emitToast("Imported config: $label")
+                addLog(LogLevel.SUCCESS, "Imported config: $label${if (applied?.locked == true) " [locked]" else ""}")
+            }
+        }
+    }
+
+    fun submitImportPassword(password: String) {
+        val raw = _state.value.pendingImportRaw ?: return
+        importConfigJson(raw, password)
+    }
+
+    fun maybeShowInterstitial(activity: Activity?) {
+        if (activity == null) return
+        UnityAdsManager.showInterstitialIfReady(activity, _state.value.account.isPremium)
+    }
+
+    fun resetConfigSetup() {
+        if (_state.value.connectionState.isActive) {
+            stopConnection("Disconnected to reset config setup")
+        }
+        prefs.resetConfigSetup()
         syncPrefsState()
-        emitToast(res.fold({ "Imported config: $it" }, { it.message ?: "Invalid config file" }))
+        addLog(LogLevel.INFO, "Active tunnel configuration reset")
+        emitToast("Config setup cleared")
     }
 
     fun resetAllSettings() {
+        if (_state.value.connectionState.isActive) {
+            stopConnection("Disconnected to reset settings")
+        }
         prefs.resetDefaults()
         syncPrefsState()
         emitToast("Settings restored to defaults")

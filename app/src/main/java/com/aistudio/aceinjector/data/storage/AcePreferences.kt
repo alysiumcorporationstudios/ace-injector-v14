@@ -207,18 +207,55 @@ class AcePreferences(context: Context) {
         }
     }
 
+    fun resetConfigSetup() {
+        update {
+            putInt("tunnel_method", TunnelMethod.SSH_DIRECT.id)
+            remove("current_server_name")
+            remove("current_server_id")
+            remove("active_v2ray_id")
+            remove("ssh_host")
+            putInt("ssh_port", 22)
+            remove("ssh_user")
+            remove("ssh_pass_enc")
+            remove("payload")
+            putBoolean("custom_payload", false)
+            remove("proxy_host")
+            putInt("proxy_port", 8080)
+            remove("sni_host")
+            remove("config_msg")
+            remove("config_expiry_ms")
+            putBoolean("config_locked", false)
+            putString("udpgw_addr", "127.0.0.1:7300")
+            remove("hy2_endpoint")
+            remove("slowdns_server")
+            remove("slowdns_pubkey")
+            remove("slowdns_ns")
+        }
+    }
+
+    fun hasSeenWelcomePopup(): Boolean = prefs.getBoolean("welcome_popup_seen", false)
+    fun markWelcomePopupSeen() { update { putBoolean("welcome_popup_seen", true) } }
+
+    fun incrementAppOpenCount(): Int {
+        val next = prefs.getInt("app_open_count", 0) + 1
+        update { putInt("app_open_count", next) }
+        return next
+    }
+
     fun resetDefaults() {
         val onboarded = prefs.getBoolean("onboarded", true)
         val remaining = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
         val consentDecided = prefs.getBoolean("ad_consent_decided", false)
         val consentGranted = prefs.getBoolean("ad_consent_granted", false)
         val cooldown = prefs.getLong("rewarded_cooldown_until_ms", 0L)
+        val welcomeSeen = prefs.getBoolean("welcome_popup_seen", false)
         prefs.edit().clear()
             .putBoolean("onboarded", onboarded)
             .putLong("remaining_free_ms", remaining)
             .putBoolean("ad_consent_decided", consentDecided)
             .putBoolean("ad_consent_granted", consentGranted)
             .putLong("rewarded_cooldown_until_ms", cooldown)
+            .putBoolean("welcome_popup_seen", welcomeSeen)
             .putBoolean("free_limit_10m_migrated", true)
             .apply()
     }
@@ -364,14 +401,24 @@ class AcePreferences(context: Context) {
     }
 
     // ---- Config export/import helper (.acei & JSON) ----
-    fun exportConfigJson(): String {
+    fun exportConfigJson(
+        methodOverride: TunnelMethod? = null,
+        nameOverride: String? = null,
+        lockedOverride: Boolean? = null,
+        password: String = "",
+        expiresAtMsOverride: Long? = null,
+        messageOverride: String? = null
+    ): String {
         val s = loadSettings()
-        val activeV2Ray = s.activeV2RayId.takeIf { it.isNotBlank() }?.let { id ->
-            loadV2RayProfiles().find { it.id == id }
-        }
+        val method = methodOverride ?: s.tunnelMethod
+        val activeV2Ray = if (method == TunnelMethod.V2RAY) {
+            s.activeV2RayId.takeIf { it.isNotBlank() }?.let { id ->
+                loadV2RayProfiles().find { it.id == id }
+            }
+        } else null
         return com.aistudio.aceinjector.data.core.AceConfigCodec.encodeAcei(
-            name = s.activeServerName.ifBlank { s.tunnelMethod.shortLabel },
-            tunnelMethod = s.tunnelMethod,
+            name = (nameOverride ?: s.activeServerName).ifBlank { method.shortLabel },
+            tunnelMethod = method,
             sshHost = s.sshHost,
             sshPort = s.sshPort,
             sshUser = s.sshUsername,
@@ -386,62 +433,96 @@ class AcePreferences(context: Context) {
             slowDnsServer = s.slowDnsServer,
             slowDnsPubKey = s.slowDnsPubKey,
             slowDnsNs = s.slowDnsNs,
-            message = s.configMessage,
-            expiresAtMs = s.configExpiryMs,
-            locked = s.configLocked,
-            v2rayProfile = activeV2Ray
+            message = messageOverride ?: s.configMessage,
+            expiresAtMs = expiresAtMsOverride ?: s.configExpiryMs,
+            locked = lockedOverride ?: s.configLocked,
+            v2rayProfile = activeV2Ray,
+            password = password
         )
     }
 
-    fun importConfigJson(raw: String): Result<String> {
-        return com.aistudio.aceinjector.data.core.AceConfigCodec.decode(raw).map { parsed ->
-            when (parsed) {
-                is com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload.TunnelConfig -> {
-                    update {
-                        putInt("tunnel_method", parsed.tunnelMethod)
-                        putString("current_server_name", parsed.name)
-                        putString("ssh_host", parsed.sshHost)
-                        putInt("ssh_port", parsed.sshPort)
-                        putString("ssh_user", parsed.sshUser)
-                        if (parsed.sshPass.isNotBlank()) {
-                            putString("ssh_pass_enc", KeystoreCrypto.encrypt(parsed.sshPass))
-                        }
-                        putString("payload", parsed.payload)
-                        putBoolean("custom_payload", parsed.customPayload)
-                        putString("proxy_host", parsed.proxyHost)
-                        putInt("proxy_port", parsed.proxyPort)
-                        putString("sni_host", parsed.sniHost)
-                        putString("udpgw_addr", parsed.udpgwAddr)
-                        putString("hy2_endpoint", parsed.hy2Endpoint)
-                        putString("slowdns_server", parsed.slowDnsServer)
-                        putString("slowdns_pubkey", parsed.slowDnsPubKey)
-                        putString("slowdns_ns", parsed.slowDnsNs)
-                        putString("config_msg", parsed.message)
-                        putLong("config_expiry_ms", parsed.expiresAtMs)
-                        putBoolean("config_locked", parsed.locked)
-                    }
-                    parsed.name
-                }
-                is com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload.V2RayBundle -> {
-                    val existing = loadV2RayProfiles().toMutableList()
-                    parsed.profiles.forEach { profile ->
-                        val idx = existing.indexOfFirst { it.id == profile.id }
-                        if (idx >= 0) existing[idx] = profile else existing.add(0, profile)
-                    }
-                    saveV2RayProfiles(existing)
-                    val first = parsed.profiles.first()
-                    update {
-                        putString("active_v2ray_id", first.id)
-                        putString("current_server_name", first.name.ifBlank { first.badge })
-                        putInt("tunnel_method", TunnelMethod.V2RAY.id)
-                    }
-                    if (parsed.profiles.size == 1) {
-                        "V2Ray profile: ${first.name.ifBlank { first.badge }}"
-                    } else {
-                        "${parsed.profiles.size} V2Ray profiles"
-                    }
-                }
+    data class AppliedImport(val label: String, val message: String, val locked: Boolean)
+
+    fun importConfigWithStatus(
+        raw: String,
+        password: String? = null
+    ): Pair<com.aistudio.aceinjector.data.core.AceConfigCodec.DecodeResult, AppliedImport?> {
+        return when (val res = com.aistudio.aceinjector.data.core.AceConfigCodec.decodeWithStatus(raw, password)) {
+            is com.aistudio.aceinjector.data.core.AceConfigCodec.DecodeResult.Success -> {
+                val applied = applyDecodedPayload(res.payload, res.message)
+                res to applied
             }
+            else -> res to null
+        }
+    }
+
+    fun importConfigJson(raw: String, password: String? = null): Result<String> {
+        return com.aistudio.aceinjector.data.core.AceConfigCodec.decode(raw, password).map { parsed ->
+            applyDecodedPayload(parsed, "").label
+        }
+    }
+
+    private fun applyDecodedPayload(
+        parsed: com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload,
+        message: String
+    ): AppliedImport = when (parsed) {
+        is com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload.TunnelConfig -> {
+            update {
+                putInt("tunnel_method", parsed.tunnelMethod)
+                putString("current_server_name", parsed.name)
+                remove("active_v2ray_id")
+                putString("ssh_host", parsed.sshHost)
+                putInt("ssh_port", parsed.sshPort)
+                putString("ssh_user", parsed.sshUser)
+                putString(
+                    "ssh_pass_enc",
+                    if (parsed.sshPass.isBlank()) "" else KeystoreCrypto.encrypt(parsed.sshPass)
+                )
+                putString("payload", parsed.payload)
+                putBoolean("custom_payload", parsed.customPayload)
+                putString("proxy_host", parsed.proxyHost)
+                putInt("proxy_port", parsed.proxyPort)
+                putString("sni_host", parsed.sniHost)
+                putString("udpgw_addr", parsed.udpgwAddr)
+                putString("hy2_endpoint", parsed.hy2Endpoint)
+                putString("slowdns_server", parsed.slowDnsServer)
+                putString("slowdns_pubkey", parsed.slowDnsPubKey)
+                putString("slowdns_ns", parsed.slowDnsNs)
+                putString("config_msg", parsed.message)
+                putLong("config_expiry_ms", parsed.expiresAtMs)
+                putBoolean("config_locked", parsed.locked)
+            }
+            AppliedImport(
+                label = parsed.name,
+                message = parsed.message.ifBlank { message },
+                locked = parsed.locked
+            )
+        }
+        is com.aistudio.aceinjector.data.core.AceConfigCodec.ImportPayload.V2RayBundle -> {
+            val existing = loadV2RayProfiles().toMutableList()
+            parsed.profiles.forEach { profile ->
+                val idx = existing.indexOfFirst { it.id == profile.id }
+                if (idx >= 0) existing[idx] = profile else existing.add(0, profile)
+            }
+            saveV2RayProfiles(existing)
+            val first = parsed.profiles.first()
+            update {
+                putString("active_v2ray_id", first.id)
+                putString("current_server_name", first.name.ifBlank { first.badge })
+                putInt("tunnel_method", TunnelMethod.V2RAY.id)
+                putString("config_msg", parsed.message)
+                putLong("config_expiry_ms", parsed.expiresAtMs)
+                putBoolean("config_locked", parsed.locked || first.locked)
+            }
+            AppliedImport(
+                label = if (parsed.profiles.size == 1) {
+                    "V2Ray profile: ${first.name.ifBlank { first.badge }}"
+                } else {
+                    "${parsed.profiles.size} V2Ray profiles"
+                },
+                message = parsed.message.ifBlank { message },
+                locked = parsed.locked || first.locked
+            )
         }
     }
 }

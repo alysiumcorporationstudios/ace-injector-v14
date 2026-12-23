@@ -345,7 +345,7 @@ fun DataUsageScreen(
             title = { Text("$monthName Wrap") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Your monthly ACE Injector summary:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Your monthly ACE Injector Pro summary:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Total traffic: ${NetworkInspector.formatBytes(monthBytes)}", style = MaterialTheme.typography.titleMedium)
                     Text("Sessions: ${state.usageDays.sumOf { it.sessions }}", style = MaterialTheme.typography.bodyMedium)
                     Text("Top server: $topServer", style = MaterialTheme.typography.bodyMedium)

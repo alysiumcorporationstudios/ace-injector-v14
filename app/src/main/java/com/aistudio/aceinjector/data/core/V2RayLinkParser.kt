@@ -70,7 +70,11 @@ object V2RayLinkParser {
         val hostPort = authority.substringAfterLast("@")
         val (host, port) = splitHostPort(hostPort, 443)
         val q = parseQuery(queryStr)
-        val net = (q["type"] ?: "tcp").lowercase()
+        val rawNet = (q["type"] ?: "tcp").lowercase()
+        val net = when (rawNet) {
+            "h2", "http", "splithttp" -> "xhttp"
+            else -> rawNet
+        }
         val sec = (q["security"] ?: if (protocol == V2RayProfile.PROTOCOL_TROJAN) "tls" else "none").lowercase()
         return V2RayProfile(
             name = fragment.ifBlank { "$host:$port" },
@@ -81,8 +85,10 @@ object V2RayLinkParser {
             network = net,
             wsPath = q["path"].orEmpty(),
             wsHost = q["host"].orEmpty(),
+            xhttpMode = if (net == "xhttp") q["mode"].orEmpty() else "",
+            xhttpExtra = if (net == "xhttp") q["extra"].orEmpty() else "",
             grpcService = q["servicename"] ?: q["serviceName"].orEmpty(),
-            grpcMode = q["mode"] ?: "gun",
+            grpcMode = if (net == "grpc") q["mode"] ?: "gun" else "gun",
             tcpHeaderType = q["headertype"] ?: q["headerType"] ?: "none",
             security = sec,
             sni = q["sni"] ?: q["peer"] ?: q["host"].orEmpty(),
@@ -143,19 +149,36 @@ object V2RayLinkParser {
             encryption = srv?.optString("method").orEmpty()
         }
 
-        val network = stream.optString("network", "tcp").lowercase()
+        val rawNetwork = stream.optString("network", "tcp").lowercase()
+        val network = when (rawNetwork) {
+            "h2", "http", "splithttp" -> "xhttp"
+            else -> rawNetwork
+        }
         val security = stream.optString("security", "none").lowercase()
         val tlsObj = stream.optJSONObject("tlsSettings")
         val realityObj = stream.optJSONObject("realitySettings")
         val wsObj = stream.optJSONObject("wsSettings")
+        val httpUpgradeObj = stream.optJSONObject("httpupgradeSettings")
+        val xhttpObj = stream.optJSONObject("xhttpSettings")
         val grpcObj = stream.optJSONObject("grpcSettings")
         val sni = tlsObj?.optString("serverName")?.takeIf { it.isNotBlank() }
             ?: realityObj?.optString("serverName").orEmpty()
         val allowInsecure = tlsObj?.optBoolean("allowInsecure", false) ?: false
         val fp = tlsObj?.optString("fingerprint")?.takeIf { it.isNotBlank() }
             ?: realityObj?.optString("fingerprint").orEmpty()
-        val wsHost = wsObj?.optJSONObject("headers")?.optString("Host").orEmpty()
-        val wsPath = wsObj?.optString("path").orEmpty()
+        val wsHost = when {
+            xhttpObj != null -> xhttpObj.optString("host").orEmpty()
+            httpUpgradeObj != null -> httpUpgradeObj.optString("host").orEmpty()
+            else -> wsObj?.optString("host")?.takeIf { it.isNotBlank() }
+                ?: wsObj?.optJSONObject("headers")?.optString("Host").orEmpty()
+        }
+        val wsPath = when {
+            xhttpObj != null -> xhttpObj.optString("path").orEmpty()
+            httpUpgradeObj != null -> httpUpgradeObj.optString("path").orEmpty()
+            else -> wsObj?.optString("path").orEmpty()
+        }
+        val xhttpMode = xhttpObj?.optString("mode").orEmpty()
+        val xhttpExtra = xhttpObj?.optJSONObject("extra")?.toString().orEmpty()
         val grpcService = grpcObj?.optString("serviceName").orEmpty()
         val muxEnabled = ob.optJSONObject("mux")?.optBoolean("enabled", false) ?: false
 
@@ -168,6 +191,8 @@ object V2RayLinkParser {
             network = network,
             wsPath = wsPath,
             wsHost = wsHost,
+            xhttpMode = xhttpMode,
+            xhttpExtra = xhttpExtra,
             grpcService = grpcService,
             security = security,
             sni = sni,
@@ -260,6 +285,10 @@ object V2RayLinkParser {
                 if (profile.sni.isNotBlank()) params += "sni=${urlEncode(profile.sni)}"
                 if (profile.wsHost.isNotBlank()) params += "host=${urlEncode(profile.wsHost)}"
                 if (profile.wsPath.isNotBlank()) params += "path=${urlEncode(profile.wsPath)}"
+                if (profile.network == "xhttp") {
+                    if (profile.xhttpMode.isNotBlank()) params += "mode=${urlEncode(profile.xhttpMode)}"
+                    if (profile.xhttpExtra.isNotBlank()) params += "extra=${urlEncode(profile.xhttpExtra)}"
+                }
                 if (profile.grpcService.isNotBlank()) params += "serviceName=${urlEncode(profile.grpcService)}"
                 if (profile.fingerprint.isNotBlank()) params += "fp=${urlEncode(profile.fingerprint)}"
                 if (profile.alpn.isNotBlank()) params += "alpn=${urlEncode(profile.alpn)}"
@@ -360,7 +389,26 @@ object V2RayLinkParser {
                 JSONObject().apply {
                     put("path", p.wsPath.ifBlank { "/" })
                     if (p.wsHost.isNotBlank()) {
+                        put("host", p.wsHost)
                         put("headers", JSONObject().put("Host", p.wsHost))
+                    }
+                }
+            )
+            "httpupgrade" -> stream.put(
+                "httpupgradeSettings",
+                JSONObject().apply {
+                    put("path", p.wsPath.ifBlank { "/" })
+                    if (p.wsHost.isNotBlank()) put("host", p.wsHost)
+                }
+            )
+            "xhttp" -> stream.put(
+                "xhttpSettings",
+                JSONObject().apply {
+                    put("path", p.wsPath.ifBlank { "/" })
+                    if (p.wsHost.isNotBlank()) put("host", p.wsHost)
+                    if (p.xhttpMode.isNotBlank()) put("mode", p.xhttpMode)
+                    if (p.xhttpExtra.isNotBlank()) {
+                        runCatching { put("extra", JSONObject(p.xhttpExtra)) }
                     }
                 }
             )
@@ -457,7 +505,21 @@ object V2RayLinkParser {
                         JSONArray().put(
                             JSONObject()
                                 .put("type", "field")
-                                .put("ip", JSONArray(listOf("geoip:private")))
+                                .put(
+                                    "ip",
+                                    JSONArray(
+                                        listOf(
+                                            "10.0.0.0/8",
+                                            "127.0.0.0/8",
+                                            "169.254.0.0/16",
+                                            "172.16.0.0/12",
+                                            "192.168.0.0/16",
+                                            "::1/128",
+                                            "fc00::/7",
+                                            "fe80::/10"
+                                        )
+                                    )
+                                )
                                 .put("outboundTag", "direct")
                         )
                     )

@@ -70,12 +70,19 @@ object NetworkInspector {
         null
     }.getOrNull()
 
-    fun redactSecrets(message: String): String {
+    fun redactSecrets(message: String, extraSecrets: Collection<String> = emptyList()): String {
         val ipv4 = Regex("\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b")
-        val creds = Regex("(?i)(password|pass|token|secret|uuid)=([^&\\s]+)")
-        return message
+        val creds = Regex("(?i)(password|pass|token|secret|uuid|user|username)=([^&\\s]+)")
+        var out = message
             .replace(ipv4, "[redacted-ip]")
             .replace(creds) { "${it.groupValues[1]}=[redacted]" }
+        for (raw in extraSecrets) {
+            val s = raw.trim()
+            if (s.length >= 3) {
+                out = out.replace(s, "[protected]", ignoreCase = true)
+            }
+        }
+        return out
     }
 
     fun formatBytes(bytes: Long): String {

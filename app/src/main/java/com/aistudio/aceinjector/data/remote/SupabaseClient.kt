@@ -199,6 +199,67 @@ class SupabaseClient(
         }
     }
 
+    data class AppVersionInfo(
+        val latestVersion: String,
+        val minVersion: String,
+        val versionCode: Int,
+        val minVersionCode: Int,
+        val forceUpdate: Boolean,
+        val title: String,
+        val message: String,
+        val downloadUrl: String,
+        val updateAvailable: Boolean,
+        val updateBlocked: Boolean
+    )
+
+    suspend fun fetchAppVersion(): Result<AppVersionInfo?> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!isConfigured) error("Supabase backend not configured")
+            val arr = AceApi.get("/rest/v1/app_versions?select=*&platform=eq.android&limit=1", context)
+            val o = arr.optJSONObject(0) ?: return@runCatching null
+            val latestVer = o.optString("latest_version", BuildConfig.VERSION_NAME).trim()
+            val minVer = o.optString("min_version", "").trim()
+            val remoteCode = o.optInt("version_code", 0)
+            val minCode = o.optInt("min_version_code", 0)
+            val force = o.optBoolean("force_update", true)
+            val isHigher = (remoteCode > 0 && remoteCode > BuildConfig.VERSION_CODE) ||
+                compareSemVer(latestVer, BuildConfig.VERSION_NAME) > 0
+            val belowMin = (minCode > 0 && minCode > BuildConfig.VERSION_CODE) ||
+                (minVer.isNotBlank() && compareSemVer(minVer, BuildConfig.VERSION_NAME) > 0)
+            val blocked = belowMin || (isHigher && force)
+            AppVersionInfo(
+                latestVersion = latestVer.ifBlank { BuildConfig.VERSION_NAME },
+                minVersion = minVer,
+                versionCode = remoteCode,
+                minVersionCode = minCode,
+                forceUpdate = force,
+                title = o.optString("title", "Update Required").ifBlank { "Update Required" },
+                message = o.optString(
+                    "message",
+                    "A newer version of ACE Injector Pro is available. Please update to continue using the app."
+                ).ifBlank { "A newer version of ACE Injector Pro is available. Please update to continue using the app." },
+                downloadUrl = o.optString(
+                    "download_url",
+                    "https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android"
+                ).ifBlank { "https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android" },
+                updateAvailable = isHigher || belowMin,
+                updateBlocked = blocked
+            )
+        }
+    }
+
+    private fun compareSemVer(a: String, b: String): Int {
+        val partsA = a.replace(Regex("[^0-9.]"), "").split(".").filter { it.isNotBlank() }.map { it.toIntOrNull() ?: 0 }
+        val partsB = b.replace(Regex("[^0-9.]"), "").split(".").filter { it.isNotBlank() }.map { it.toIntOrNull() ?: 0 }
+        val max = maxOf(partsA.size, partsB.size)
+        for (i in 0 until max) {
+            val va = partsA.getOrElse(i) { 0 }
+            val vb = partsB.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+        return 0
+    }
+
     suspend fun fetchNotifications(): Result<List<NotificationItem>> = withContext(Dispatchers.IO) {
         runCatching {
             if (!isConfigured) error("Supabase backend not configured")
@@ -342,26 +403,47 @@ class SupabaseClient(
         onChunk: (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val uid = AccountManager.userId(context).takeIf { !it.isNullOrBlank() }
+                ?: ("ace-guest-" + android.provider.Settings.Secure.getString(
+                    context.contentResolver,
+                    android.provider.Settings.Secure.ANDROID_ID
+                ).orEmpty().ifBlank { "device" })
             val payload = JSONObject()
-                .put("message", prompt)
-                .put("prompt", prompt)
+                .put("user_id", uid)
+                .put("goal", prompt)
+                .put("max_steps", 4)
+                .put("context", "ACE Injector Android VPN app support (SSH, SSL, WebSocket, SlowDNS, UDPGW, Hysteria2, V2Ray/Xray xhttp).")
+                .put("supports_questions", false)
             val req = Request.Builder()
                 .url(BuildConfig.ASPIRE_AI_URL)
-                .header("Accept", "text/event-stream")
+                .header("Accept", "text/event-stream, application/json")
                 .post(payload.toString().toRequestBody(jsonMedia))
                 .build()
             val accumulated = StringBuilder()
             streamClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("ASPIRE AI responded with HTTP ${resp.code}")
-                val reader = BufferedReader(InputStreamReader(resp.body?.byteStream() ?: error("Empty stream")))
+                if (!resp.isSuccessful) {
+                    val errBody = runCatching { resp.body?.string().orEmpty().take(180) }.getOrDefault("")
+                    error("ASPIRE AI responded with HTTP ${resp.code}${if (errBody.isNotBlank()) ": $errBody" else ""}")
+                }
+                val body = resp.body ?: error("Empty response from ASPIRE AI")
+                val reader = BufferedReader(InputStreamReader(body.byteStream()))
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
                     val current = line.orEmpty()
-                    val data = if (current.startsWith("data:")) current.removePrefix("data:").trim() else current
+                    if (current.isBlank() || current.startsWith("event:") || current.startsWith(":")) continue
+                    val data = if (current.startsWith("data:")) current.removePrefix("data:").trim() else current.trim()
                     if (data.isBlank() || data == "[DONE]") continue
                     val piece = runCatching {
                         val obj = JSONObject(data)
-                        obj.optString("token", obj.optString("delta", obj.optString("text", obj.optString("content", ""))))
+                        obj.optString("token")
+                            .ifBlank { obj.optString("delta") }
+                            .ifBlank { obj.optString("text") }
+                            .ifBlank { obj.optString("content") }
+                            .ifBlank { obj.optString("final_answer") }
+                            .ifBlank { obj.optString("answer") }
+                            .ifBlank { obj.optString("output") }
+                            .ifBlank { obj.optString("message") }
+                            .ifBlank { obj.optString("response") }
                     }.getOrElse { data }
                     if (piece.isNotEmpty()) {
                         accumulated.append(piece)

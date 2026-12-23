@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
@@ -99,6 +100,7 @@ fun SettingsScreen(
     val s = state.settings
     val isPremium = state.account.isPremium
     var showSshDialog by remember { mutableStateOf(false) }
+    var showResetConfigDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
@@ -144,9 +146,19 @@ fun SettingsScreen(
                     icon = Icons.Filled.Key,
                     tint = MaterialTheme.colorScheme.primary,
                     title = "SSH Credentials",
-                    subtitle = if (s.sshHost.isNotBlank()) "${s.sshHost}:${s.sshPort} (${s.sshUsername})" else "Tap to configure host, port, user & password",
+                    subtitle = when {
+                        s.configLocked -> "•••••• (locked)"
+                        s.sshHost.isNotBlank() -> "${s.sshHost}:${s.sshPort} (${s.sshUsername})"
+                        else -> "Tap to configure host, port, user & password"
+                    },
                     tag = "settings_ssh",
-                    onClick = { showSshDialog = true }
+                    onClick = {
+                        if (s.configLocked) {
+                            viewModel.emitToast("SSH credentials are locked for this config.")
+                        } else {
+                            showSshDialog = true
+                        }
+                    }
                 )
             }
             item {
@@ -435,7 +447,7 @@ fun SettingsScreen(
                             val posted = NotificationHelper.postAlert(
                                 context,
                                 9901,
-                                "ACE Injector test",
+                                "ACE Injector Pro test",
                                 "Notification sound preview (${s.notifSound})."
                             )
                             viewModel.emitToast(if (posted) "Test notification sent" else "Grant notification permission in system settings")
@@ -452,12 +464,32 @@ fun SettingsScreen(
             item { AceSectionLabel("About & System") }
             item {
                 SettingsNavRow(
+                    icon = Icons.Filled.Refresh,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = if (state.versionChecking) "Checking for updates…" else "Check for updates",
+                    subtitle = state.versionStatusText ?: "Installed v${com.aistudio.aceinjector.BuildConfig.VERSION_NAME}",
+                    tag = "settings_check_updates",
+                    onClick = { viewModel.checkForAppUpdate(manual = true) }
+                )
+            }
+            item {
+                SettingsNavRow(
                     icon = Icons.Filled.Security,
                     tint = ace.success,
                     title = "About & Security Check",
                     subtitle = "Version info, integrity checks & open-source licenses",
                     tag = "settings_about",
                     onClick = onOpenAbout
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Restore,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "Reset config setup",
+                    subtitle = "Clear active server, SSH, SNI, payload & locked config only",
+                    tag = "settings_reset_config",
+                    onClick = { showResetConfigDialog = true }
                 )
             }
             item {
@@ -525,6 +557,25 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSshDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showResetConfigDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetConfigDialog = false },
+            title = { Text("Reset config setup?") },
+            text = { Text("Clears the active tunnel method, server, SSH credentials, payload, SNI, proxy, and locked config message. Your account, theme, and saved V2Ray profiles stay intact.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.resetConfigSetup()
+                        showResetConfigDialog = false
+                    }
+                ) { Text("Clear Config") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfigDialog = false }) { Text("Cancel") }
             }
         )
     }

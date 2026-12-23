@@ -338,7 +338,26 @@ public final class AceV2RayBridge {
             SecurePreferences prefs = new Settings(context).getPrefsPrivate();
             boolean filterEnabled = prefs.getBoolean(Settings.FILTER_APPS, false);
             boolean bypassMode = prefs.getBoolean(Settings.FILTER_BYPASS_MODE, false);
-            String appsList = prefs.getString(Settings.FILTER_APPS_LIST, "");
+            String appsList = "";
+            try {
+                appsList = prefs.getString(Settings.FILTER_APPS_LIST, "");
+            } catch (ClassCastException legacySet) {
+                try {
+                    Set<String> legacy = prefs.getStringSet(Settings.FILTER_APPS_LIST, null);
+                    if (legacy != null && !legacy.isEmpty()) {
+                        StringBuilder sb = new StringBuilder();
+                        for (String pkg : legacy) {
+                            if (pkg == null || pkg.trim().isEmpty()) continue;
+                            if (sb.length() > 0) sb.append('\n');
+                            sb.append(pkg.trim());
+                        }
+                        appsList = sb.toString();
+                    }
+                    prefs.edit().putString(Settings.FILTER_APPS_LIST, appsList).apply();
+                } catch (Throwable ignored) {
+                    appsList = "";
+                }
+            }
             MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_PER_APP_PROXY, filterEnabled);
             MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_BYPASS_APPS, bypassMode);
             Set<String> set = new HashSet<>();

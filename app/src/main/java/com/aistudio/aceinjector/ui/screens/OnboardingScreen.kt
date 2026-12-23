@@ -117,7 +117,7 @@ fun OnboardingScreen(
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(
-                                text = "Welcome to ACE Injector",
+                                text = "Welcome to ACE Injector Pro",
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = Color.White
                             )
@@ -165,7 +165,7 @@ fun OnboardingScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Choose what you share. ACE Injector does not require an account for basic guest use.",
+                                text = "Choose what you share. ACE Injector Pro does not require an account for basic guest use.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AceHeroSub
                             )
@@ -270,7 +270,7 @@ fun OnboardingScreen(
                             Text("Continue as guest")
                         }
                         Text(
-                            text = "By continuing, you accept the ACE Injector terms and privacy notice.",
+                            text = "By continuing, you accept the ACE Injector Pro terms and privacy notice.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

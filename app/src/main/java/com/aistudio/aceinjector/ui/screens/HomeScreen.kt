@@ -156,7 +156,7 @@ fun HomeScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "ACE Injector",
+                    text = "ACE Injector Pro",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -278,6 +278,7 @@ fun HomeScreen(
                 onClick = {
                     if (state.connectionState.isActive) {
                         viewModel.stopConnection()
+                        viewModel.maybeShowInterstitial(context as? Activity)
                     } else {
                         val prepIntent = VpnService.prepare(context)
                         if (prepIntent != null) {
@@ -406,7 +407,12 @@ fun HomeScreen(
             }
         }
 
-        // Config Card: Payload, Remote Proxy, SNI
+        // Config Card: strictly scoped to the selected TunnelMethod
+        val method = state.settings.tunnelMethod
+        val locked = state.settings.configLocked
+        val activeV2 = if (method.isV2Ray) {
+            state.v2rayProfiles.find { it.id == state.settings.activeV2RayId }
+        } else null
         AceCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -414,18 +420,21 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Tunnel Configuration", style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Custom", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(4.dp))
-                    Switch(
-                        checked = state.settings.customPayload,
-                        onCheckedChange = { viewModel.setCustomPayload(it) },
-                        enabled = !state.settings.configLocked
-                    )
+                if (method.supportsPayload && !locked) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Custom", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(4.dp))
+                        Switch(
+                            checked = state.settings.customPayload,
+                            onCheckedChange = { viewModel.setCustomPayload(it) }
+                        )
+                    }
+                } else {
+                    AceChip(label = method.shortLabel.uppercase(), color = MaterialTheme.colorScheme.primary)
                 }
             }
 
-            if (state.settings.configLocked) {
+            if (locked || activeV2?.locked == true) {
                 AceChip(label = "LOCKED CONFIG", color = AceGold, modifier = Modifier.padding(top = 6.dp))
             }
 
@@ -438,72 +447,115 @@ fun HomeScreen(
                 )
             }
 
-            if (state.settings.customPayload && !state.settings.configLocked) {
+            if (method.supportsPayload) {
+                if (locked) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Payload: •••••• (locked)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (state.settings.customPayload) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = state.settings.payload,
+                        onValueChange = { viewModel.updatePayload(it) },
+                        label = { Text("HTTP Payload") },
+                        placeholder = { Text("GET / HTTP/1.1[crlf]Host: ...") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 4
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { showPayloadDialog = true },
+                        modifier = Modifier.fillMaxWidth().testTag("open_payload_generator"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Payload Generator")
+                    }
+                }
+            }
+
+            if (method.supportsProxy) {
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = state.settings.payload,
-                    onValueChange = { viewModel.updatePayload(it) },
-                    label = { Text("HTTP Payload") },
-                    placeholder = { Text("GET / HTTP/1.1[crlf]Host: ...") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 4
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { showPayloadDialog = true },
-                    modifier = Modifier.fillMaxWidth().testTag("open_payload_generator"),
-                    shape = RoundedCornerShape(10.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = !locked) { showProxyDialog = true }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Payload Generator")
+                    Icon(Icons.Filled.Dns, contentDescription = null, tint = activeColor, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Remote Proxy", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = when {
+                                locked -> "•••••• (locked)"
+                                state.settings.proxyHost.isBlank() -> "none"
+                                else -> "${state.settings.proxyHost}:${state.settings.proxyPort}"
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (!locked) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(enabled = !state.settings.configLocked) { showProxyDialog = true }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.Dns, contentDescription = null, tint = activeColor, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Remote Proxy", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        text = if (state.settings.proxyHost.isBlank()) "none" else "${state.settings.proxyHost}:${state.settings.proxyPort}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+            if (method.supportsSni) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = !locked) { showSniDialog = true }
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.NetworkCheck, contentDescription = null, tint = activeColor, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Server Spoof (SNI)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = when {
+                                locked -> "•••••• (locked)"
+                                state.settings.sniHost.isBlank() -> "none"
+                                else -> state.settings.sniHost
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (!locked) {
+                        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(enabled = !state.settings.configLocked) { showSniDialog = true }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.NetworkCheck, contentDescription = null, tint = activeColor, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Server Spoof (SNI)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        text = state.settings.sniHost.ifBlank { "none" },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+            if (!method.supportsPayload && !method.supportsProxy && !method.supportsSni) {
+                Spacer(Modifier.height(8.dp))
+                val summary = when (method) {
+                    com.aistudio.aceinjector.data.model.TunnelMethod.SLOWDNS ->
+                        if (locked) "SlowDNS: •••••• (locked)" else "SlowDNS NS: ${state.settings.slowDnsNs.ifBlank { "not set" }}"
+                    com.aistudio.aceinjector.data.model.TunnelMethod.HYSTERIA2 ->
+                        if (locked) "Hysteria 2: •••••• (locked)" else "Endpoint: ${state.settings.hy2Endpoint.ifBlank { "not set" }}"
+                    com.aistudio.aceinjector.data.model.TunnelMethod.SSH_UDPGW ->
+                        if (locked) "UDPGW: •••••• (locked)" else "Gateway: ${state.settings.udpgwAddr.ifBlank { "127.0.0.1:7300" }}"
+                    com.aistudio.aceinjector.data.model.TunnelMethod.V2RAY ->
+                        activeV2?.displaySummary() ?: "Tap Method to select or import a V2Ray profile"
+                    else -> method.description
                 }
-                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
