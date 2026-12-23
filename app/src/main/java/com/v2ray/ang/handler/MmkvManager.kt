@@ -11,7 +11,7 @@ import com.v2ray.ang.AppConfig.PREF_IS_BOOTED
 import com.v2ray.ang.AppConfig.PREF_ROUTING_RULESET
 import com.v2ray.ang.AppConfig.TAG
 // ACE: BuildConfig comes from the Ace Injector app module (our applicationId).
-import com.aistudio.aceinjector.BuildConfig
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import com.v2ray.ang.dto.entities.AssetUrlCache
 import com.v2ray.ang.dto.entities.AssetUrlItem
 import com.v2ray.ang.dto.entities.ProfileItem

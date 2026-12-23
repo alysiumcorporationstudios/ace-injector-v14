@@ -31,7 +31,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 public class VersionChecker {
 

@@ -15,7 +15,7 @@ import androidx.core.net.toUri
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 // ACE: BuildConfig is the Ace Injector app module (our applicationId).
-import com.aistudio.aceinjector.BuildConfig
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import java.io.IOException
 import java.net.ServerSocket
 import java.net.URI

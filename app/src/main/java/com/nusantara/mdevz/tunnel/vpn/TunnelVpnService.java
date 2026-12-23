@@ -32,7 +32,7 @@ import android.os.IBinder;
 import androidx.core.app.NotificationCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import android.util.Log;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 import com.nusantara.mdevz.MainService;
 import com.nusantara.mdevz.logger.SkStatus;
 

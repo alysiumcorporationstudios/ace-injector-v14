@@ -2,7 +2,7 @@ package com.v2ray.ang.enums
 
 import androidx.annotation.StringRes
 // ACE: R refers to the Ace Injector resources (same resource names provided there).
-import com.aistudio.aceinjector.R
+import vpn.aceinjector.pro.by.toxicdeemodder.R
 
 /**
  * Enum defining different notification channels.

@@ -9,7 +9,7 @@ import android.os.Build
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 // ACE: R refers to the Ace Injector resources (same resource names provided there).
-import com.aistudio.aceinjector.R
+import vpn.aceinjector.pro.by.toxicdeemodder.R
 import com.v2ray.ang.enums.NotificationChannelType
 import com.v2ray.ang.handler.AppLocaleManager
 

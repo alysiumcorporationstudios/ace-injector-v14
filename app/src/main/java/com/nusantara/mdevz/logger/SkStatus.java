@@ -11,7 +11,7 @@ import java.util.LinkedList;
 import java.util.Locale;
 import java.util.Vector;
 import java.util.regex.Pattern;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 public class SkStatus
 {

@@ -41,8 +41,8 @@ import android.telephony.TelephonyManager;
 public final class StatsReporter {
 
     // ===== EDIT THESE =====
-    public static final String SUPABASE_URL = com.aistudio.aceinjector.BuildConfig.SUPABASE_URL;
-    public static final String SUPABASE_KEY = com.aistudio.aceinjector.BuildConfig.SUPABASE_KEY;
+    public static final String SUPABASE_URL = vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig.SUPABASE_URL;
+    public static final String SUPABASE_KEY = vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig.SUPABASE_KEY;
     // ======================
 
     private static final String PREFS = "ace_stats_prefs";

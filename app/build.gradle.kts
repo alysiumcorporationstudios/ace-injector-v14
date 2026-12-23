@@ -20,7 +20,7 @@ fun secretOrDefault(key: String, default: String = ""): String {
 }
 
 android {
-    namespace = "com.aistudio.aceinjector"
+    namespace = "vpn.aceinjector.pro.by.toxicdeemodder"
     compileSdk = 36
 
     defaultConfig {

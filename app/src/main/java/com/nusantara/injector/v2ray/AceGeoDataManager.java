@@ -12,7 +12,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-import com.aistudio.aceinjector.BuildConfig;
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig;
 
 /**
  * ACE: geo data file management for the copied v2rayNG runtime.

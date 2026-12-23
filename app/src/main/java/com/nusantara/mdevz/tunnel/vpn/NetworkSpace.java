@@ -7,7 +7,7 @@ package com.nusantara.mdevz.tunnel.vpn;
 
 import android.os.Build;
 import androidx.annotation.NonNull;
-import com.aistudio.aceinjector.BuildConfig;
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig;
 
 import java.math.BigInteger;
 import java.net.Inet6Address;

@@ -32,7 +32,7 @@ import com.nusantara.mdevz.util.DummyActivity;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Date;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 public class MainService extends Service implements SkStatus.StateListener {
   private static final String TAG = MainService.class.getSimpleName();
@@ -348,7 +348,7 @@ public class MainService extends Service implements SkStatus.StateListener {
       // initial service state). PendingIntent.getActivity() rejects null and
       // used to crash the service while building its foreground notification.
       if (intent == null) {
-        intent = new Intent(this, com.aistudio.aceinjector.MainActivity.class);
+        intent = new Intent(this, vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
       }
       int pendingIntentFlags = 0;
@@ -458,7 +458,7 @@ public class MainService extends Service implements SkStatus.StateListener {
     // The old string-based component pointed at SocksHttpMainActivity, which
     // is not part of this package. Use the real launcher activity so the
     // foreground notification is both safe to build and safe to open.
-    Intent intent = new Intent(context, com.aistudio.aceinjector.MainActivity.class);
+    Intent intent = new Intent(context, vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
     intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
 
     int flags = 0;

@@ -39,7 +39,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 public class TunnelManagerThread implements Runnable, ConnectionMonitor, InteractiveCallback,
     ServerHostKeyVerifier, DebugLogger {

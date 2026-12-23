@@ -10,7 +10,7 @@ import com.nusantara.injector.account.AccountManager;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 /**
  * Polar subscription links. Checkout is opened in the external browser with

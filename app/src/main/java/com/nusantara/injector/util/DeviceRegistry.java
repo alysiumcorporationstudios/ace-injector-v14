@@ -24,7 +24,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.UUID;
 
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 /**
  * Device registration: a stable UUID per install plus "<manufacturer> <model>".

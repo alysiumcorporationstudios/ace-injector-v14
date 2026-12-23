@@ -10,8 +10,8 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import com.aistudio.aceinjector.MainActivity;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.MainActivity;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 /**
  * Live "Data In / Data Out" notification.

@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.aistudio.aceinjector.BuildConfig;
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig;
 
 /**
  * ACE: THIN ADAPTER between Ace Injector and the copied v2rayNG 2.4.4 runtime

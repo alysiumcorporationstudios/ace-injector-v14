@@ -12,14 +12,14 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import com.v2ray.ang.AppConfig
 // ACE: R refers to the Ace Injector resources (same resource names provided there).
-import com.aistudio.aceinjector.R
+import vpn.aceinjector.pro.by.toxicdeemodder.R
 import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.extension.delay
 import com.v2ray.ang.extension.toSpeedString
 import com.v2ray.ang.helper.NotificationHelper
 // ACE: open Ace Injector's main screen when the notification is tapped.
-import com.aistudio.aceinjector.MainActivity
+import vpn.aceinjector.pro.by.toxicdeemodder.MainActivity
 import com.v2ray.ang.util.LogUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -6,7 +6,7 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 
-import com.aistudio.aceinjector.MainActivity;
+import vpn.aceinjector.pro.by.toxicdeemodder.MainActivity;
 
 /**
  * Bridges ported backend paywall triggers (premium server tap, device limit,

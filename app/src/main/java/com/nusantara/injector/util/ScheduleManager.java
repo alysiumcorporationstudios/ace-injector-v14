@@ -151,9 +151,9 @@ public final class ScheduleManager {
             }
             String server = p(c).getString("current_server_name", "your last server");
             LiveNotifications.postTo(c, LiveNotifications.CHANNEL_SCHEDULES,
-                    c.getString(com.aistudio.aceinjector.R.string.sched_channel),
-                    c.getString(com.aistudio.aceinjector.R.string.sched_fired, server),
-                    null, com.aistudio.aceinjector.MainActivity.class);
+                    c.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.sched_channel),
+                    c.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.sched_fired, server),
+                    null, vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
             try {
                 TunnelManagerHelper.startSocksHttp(c);
             } catch (Throwable ignored) {
@@ -189,7 +189,7 @@ public final class ScheduleManager {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 android.app.NotificationChannel ch = new android.app.NotificationChannel(
                         channel,
-                        c.getString(com.aistudio.aceinjector.R.string.sched_channel),
+                        c.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.sched_channel),
                         android.app.NotificationManager.IMPORTANCE_HIGH);
                 manager.createNotificationChannel(ch);
             }
@@ -201,12 +201,12 @@ public final class ScheduleManager {
             if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pending = PendingIntent.getActivity(c, 771001, open, flags);
             String body = c.getString(
-                    com.aistudio.aceinjector.R.string.sched_needs_permission);
+                    vpn.aceinjector.pro.by.toxicdeemodder.R.string.sched_needs_permission);
             androidx.core.app.NotificationCompat.Builder builder =
                     new androidx.core.app.NotificationCompat.Builder(c, channel)
-                            .setSmallIcon(com.aistudio.aceinjector.R.drawable.ic_nusantara)
+                            .setSmallIcon(vpn.aceinjector.pro.by.toxicdeemodder.R.drawable.ic_nusantara)
                             .setContentTitle(c.getString(
-                                    com.aistudio.aceinjector.R.string.sched_channel))
+                                    vpn.aceinjector.pro.by.toxicdeemodder.R.string.sched_channel))
                             .setContentText(body)
                             .setStyle(new androidx.core.app.NotificationCompat.BigTextStyle()
                                     .bigText(body))

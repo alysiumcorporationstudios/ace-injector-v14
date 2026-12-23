@@ -9,7 +9,7 @@ import com.nusantara.mdevz.util.StreamGobbler;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 public class Pdnsd extends Thread {
 	private final static String TAG = "PdnsdThread";

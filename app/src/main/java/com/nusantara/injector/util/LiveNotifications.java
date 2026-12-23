@@ -12,7 +12,7 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.preference.PreferenceManager;
 
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -150,7 +150,7 @@ public final class LiveNotifications {
             open = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
         } else {
             open = new android.content.Intent(context,
-                    target == null ? com.aistudio.aceinjector.MainActivity.class : target);
+                    target == null ? vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class : target);
         }
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -201,7 +201,7 @@ public final class LiveNotifications {
         if (link != null && link.startsWith("http")) {
             open = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
         } else {
-            open = new Intent(context, com.aistudio.aceinjector.MainActivity.class);
+            open = new Intent(context, vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
         }
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -237,7 +237,7 @@ public final class LiveNotifications {
                 "Connection time alerts", NotificationManager.IMPORTANCE_HIGH,
                 "Warnings when the free connection time is almost finished");
 
-        Intent open = new Intent(context, com.aistudio.aceinjector.MainActivity.class);
+        Intent open = new Intent(context, vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

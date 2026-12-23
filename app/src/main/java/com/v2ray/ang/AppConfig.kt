@@ -2,7 +2,7 @@ package com.v2ray.ang
 
 // ACE: BuildConfig is the Ace Injector app module's, so ANG_PACKAGE/TAG (and
 // therefore broadcast actions) are scoped to our applicationId.
-import com.aistudio.aceinjector.BuildConfig
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 
 object AppConfig {
 

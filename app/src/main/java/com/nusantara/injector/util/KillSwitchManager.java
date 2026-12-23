@@ -160,13 +160,13 @@ public final class KillSwitchManager {
         androidx.core.app.NotificationCompat.Builder b =
                 new androidx.core.app.NotificationCompat.Builder(app,
                         LiveNotifications.CHANNEL_KILL_SWITCH)
-                        .setSmallIcon(com.aistudio.aceinjector.R.drawable.ic_nusantara)
-                        .setContentTitle(app.getString(com.aistudio.aceinjector.R.string.ks_active_title))
-                        .setContentText(app.getString(com.aistudio.aceinjector.R.string.ks_active_body))
+                        .setSmallIcon(vpn.aceinjector.pro.by.toxicdeemodder.R.drawable.ic_nusantara)
+                        .setContentTitle(app.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.ks_active_title))
+                        .setContentText(app.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.ks_active_body))
                         .setOngoing(true)
                         .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
                         .addAction(0,
-                                app.getString(com.aistudio.aceinjector.R.string.ks_turn_off),
+                                app.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.ks_turn_off),
                                 offPending);
         try {
             androidx.core.app.NotificationManagerCompat.from(app).notify(NOTIF_ID, b.build());

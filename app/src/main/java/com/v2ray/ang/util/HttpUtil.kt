@@ -3,7 +3,7 @@ package com.v2ray.ang.util
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 // ACE: BuildConfig is the Ace Injector app module (our applicationId).
-import com.aistudio.aceinjector.BuildConfig
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import com.v2ray.ang.dto.UrlContentRequest
 import okhttp3.Credentials
 import okhttp3.Headers

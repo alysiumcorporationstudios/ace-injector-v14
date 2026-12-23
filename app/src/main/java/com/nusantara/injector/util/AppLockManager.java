@@ -83,9 +83,9 @@ public final class AppLockManager {
                     android.hardware.biometrics.BiometricPrompt prompt =
                             new android.hardware.biometrics.BiometricPrompt.Builder(activity)
                                     .setTitle(activity.getString(
-                                            com.aistudio.aceinjector.R.string.lock_unlock_title))
+                                            vpn.aceinjector.pro.by.toxicdeemodder.R.string.lock_unlock_title))
                                     .setSubtitle(activity.getString(
-                                            com.aistudio.aceinjector.R.string.lock_unlock_subtitle))
+                                            vpn.aceinjector.pro.by.toxicdeemodder.R.string.lock_unlock_subtitle))
                                     .setDeviceCredentialAllowed(true)
                                     .build();
                     prompt.authenticate(new android.os.CancellationSignal(),
@@ -113,8 +113,8 @@ public final class AppLockManager {
                 android.app.KeyguardManager km = (android.app.KeyguardManager) activity
                         .getSystemService(Context.KEYGUARD_SERVICE);
                 Intent intent = km.createConfirmDeviceCredentialIntent(
-                        activity.getString(com.aistudio.aceinjector.R.string.lock_unlock_title),
-                        activity.getString(com.aistudio.aceinjector.R.string.lock_unlock_subtitle));
+                        activity.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.lock_unlock_title),
+                        activity.getString(vpn.aceinjector.pro.by.toxicdeemodder.R.string.lock_unlock_subtitle));
                 activity.startActivityForResult(intent, 9001);
             } catch (Throwable ignored) {
             }
@@ -123,7 +123,7 @@ public final class AppLockManager {
             if (!p(activity).getBoolean("lock_hint_shown", false)) {
                 p(activity).edit().putBoolean("lock_hint_shown", true).apply();
                 android.widget.Toast.makeText(activity,
-                        com.aistudio.aceinjector.R.string.lock_no_credentials,
+                        vpn.aceinjector.pro.by.toxicdeemodder.R.string.lock_no_credentials,
                         android.widget.Toast.LENGTH_LONG).show();
             }
         }

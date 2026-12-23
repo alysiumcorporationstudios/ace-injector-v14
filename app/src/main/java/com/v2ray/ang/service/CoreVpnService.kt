@@ -14,7 +14,7 @@ import android.os.StrictMode
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.LOOPBACK
 // ACE: BuildConfig is the Ace Injector app module (our applicationId).
-import com.aistudio.aceinjector.BuildConfig
+import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.contracts.Tun2SocksControl
 import com.v2ray.ang.core.CoreServiceManager

@@ -7,7 +7,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.os.Build;
 import com.nusantara.mdevz.logger.SkStatus;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 
 /**

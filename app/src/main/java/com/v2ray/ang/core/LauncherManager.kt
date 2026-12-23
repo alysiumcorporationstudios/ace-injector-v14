@@ -6,7 +6,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
 // ACE: R refers to the Ace Injector resources (same resource names provided there).
-import com.aistudio.aceinjector.R
+import vpn.aceinjector.pro.by.toxicdeemodder.R
 import com.v2ray.ang.extension.isComplexType
 import com.v2ray.ang.extension.toast
 import com.v2ray.ang.extension.toastError

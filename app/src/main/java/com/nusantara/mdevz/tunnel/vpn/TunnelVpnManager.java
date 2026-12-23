@@ -31,7 +31,7 @@ import com.nusantara.mdevz.config.Settings;
 import com.nusantara.mdevz.logger.SkStatus;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 
 public class TunnelVpnManager implements Tunnel.HostService

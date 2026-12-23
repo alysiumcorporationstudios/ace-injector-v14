@@ -26,7 +26,7 @@ import com.nusantara.mdevz.logger.ConnectionStatus;
 import com.nusantara.mdevz.logger.SkStatus;
 import com.nusantara.mdevz.tunnel.TunnelManagerHelper;
 import com.nusantara.mdevz.tunnel.TunnelUtils;
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 
 public class LaunchVpn extends AppCompatActivity
@@ -244,7 +244,7 @@ public class LaunchVpn extends AppCompatActivity
                                                 Toast.LENGTH_SHORT).show();
 
                                         Intent startLW = new Intent();
-                                startLW.setComponent(new ComponentName(this, "com.aistudio.aceinjector.MainActivity"));
+                                startLW.setComponent(new ComponentName(this, "vpn.aceinjector.pro.by.toxicdeemodder.MainActivity"));
                                 startLW.setAction("openSSHScreen");
                                         startLW.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                         startActivity(startLW);

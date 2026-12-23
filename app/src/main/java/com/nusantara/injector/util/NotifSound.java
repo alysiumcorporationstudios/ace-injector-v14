@@ -16,7 +16,7 @@ import androidx.preference.PreferenceManager;
 import com.nusantara.injector.account.AccountManager;
 import com.nusantara.injector.account.PremiumPaywall;
 
-import com.aistudio.aceinjector.R;
+import vpn.aceinjector.pro.by.toxicdeemodder.R;
 
 /** Notification sounds: 3 bundled tones; everyone hears #0, premium can pick. */
 public final class NotifSound {

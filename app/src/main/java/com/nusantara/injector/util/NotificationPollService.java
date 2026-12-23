@@ -103,7 +103,7 @@ public class NotificationPollService extends JobService {
                 boolean shown = LiveNotifications.postTo(context, channel,
                         item.title.isEmpty() ? "ACE Injector" : item.title,
                         item.body, item.url,
-                        com.aistudio.aceinjector.MainActivity.class);
+                        vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
                 if (shown) posted++;
             }
             if (fresh.size() > 3 && posted > 0) {
@@ -111,7 +111,7 @@ public class NotificationPollService extends JobService {
                 LiveNotifications.postTo(context, LiveNotifications.CHANNEL_UPDATES,
                         extra + (extra == 1 ? " new notification" : " new notifications"),
                         "Open the app to read everything.", null,
-                        com.aistudio.aceinjector.MainActivity.class);
+                        vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class);
             }
             NotificationsRepo.setLastNotifiedId(context,
                     fresh.get(fresh.size() - 1).id);
