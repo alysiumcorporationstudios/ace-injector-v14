@@ -74,12 +74,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import vpn.aceinjector.pro.by.toxicdeemodder.data.core.NetworkInspector
 import vpn.aceinjector.pro.by.toxicdeemodder.data.core.PayloadBuilder
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.ConnectionState
@@ -92,8 +96,10 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AceEmptyState
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AceFeatureIcon
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AceHeroCard
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AceInlineBannerCard
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.LocalWalkthroughController
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.RewardedBoostCard
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.StatusDot
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.walkthroughTarget
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceBlue
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceGold
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceGreen
@@ -146,11 +152,35 @@ fun HomeScreen(
     )
 
     val unreadCount = remember(state.notifications) { state.notifications.count { !it.isRead } }
+    val scrollState = rememberScrollState()
+    var viewportBounds by remember { mutableStateOf<Rect?>(null) }
+    val walkthrough = LocalWalkthroughController.current
+
+    LaunchedEffect(walkthrough?.isActive, walkthrough?.currentStep?.id) {
+        val activeStep = walkthrough?.currentStep ?: return@LaunchedEffect
+        if (!activeStep.scrollableHomeTarget) return@LaunchedEffect
+        delay(60)
+        val viewport = viewportBounds ?: return@LaunchedEffect
+        val target = walkthrough.targetBounds(activeStep.id) ?: return@LaunchedEffect
+        val pad = 48f
+        val delta = when {
+            target.top < viewport.top + pad -> target.top - (viewport.top + pad)
+            target.bottom > viewport.bottom - pad -> target.bottom - (viewport.bottom - pad)
+            else -> 0f
+        }
+        if (delta != 0f) {
+            val dest = (scrollState.value + delta).toInt().coerceIn(0, scrollState.maxValue)
+            scrollState.animateScrollTo(dest)
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) viewportBounds = coords.boundsInRoot()
+            }
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -301,6 +331,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
+                    .walkthroughTarget("home_connect_button")
                     .testTag("connect_button")
             ) {
                 Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -315,18 +346,20 @@ fun HomeScreen(
 
         // Free-time & optional rewarded video boost
         if (!state.account.isPremium) {
-            RewardedBoostCard(
-                adState = state.adState,
-                remainingFreeMs = state.settings.remainingFreeMs,
-                cooldownRemainingSec = state.rewardedCooldownRemainingSec,
-                isPremium = state.account.isPremium,
-                onWatchAd = {
-                    val act = context as? Activity
-                    if (act != null) viewModel.showRewardedAd(act)
-                    else viewModel.emitToast("Unable to launch video ad right now")
-                },
-                onUpgrade = onOpenPremium
-            )
+            Box(modifier = Modifier.fillMaxWidth().walkthroughTarget("home_boost_card")) {
+                RewardedBoostCard(
+                    adState = state.adState,
+                    remainingFreeMs = state.settings.remainingFreeMs,
+                    cooldownRemainingSec = state.rewardedCooldownRemainingSec,
+                    isPremium = state.account.isPremium,
+                    onWatchAd = {
+                        val act = context as? Activity
+                        if (act != null) viewModel.showRewardedAd(act)
+                        else viewModel.emitToast("Unable to launch video ad right now")
+                    },
+                    onUpgrade = onOpenPremium
+                )
+            }
             AceInlineBannerCard(
                 isPremium = state.account.isPremium,
                 adsInitialized = state.adState.initialized
@@ -335,7 +368,9 @@ fun HomeScreen(
 
         // Server Picker Card (one-time rewarded ad unlock for free users)
         AceCard(
-            modifier = Modifier.testTag("server_picker_card"),
+            modifier = Modifier
+                .walkthroughTarget("home_server_picker")
+                .testTag("server_picker_card"),
             onClick = {
                 if (pickerUnlocked) {
                     showServersSheet = true
@@ -389,6 +424,7 @@ fun HomeScreen(
             AceCard(
                 modifier = Modifier
                     .weight(1f)
+                    .walkthroughTarget("home_tunnel_method")
                     .testTag("tunnel_method_card"),
                 onClick = onOpenTunnelMethod
             ) {
@@ -409,6 +445,7 @@ fun HomeScreen(
             AceCard(
                 modifier = Modifier
                     .weight(0.5f)
+                    .walkthroughTarget("home_logs")
                     .testTag("open_logs_card"),
                 onClick = onOpenLogs
             ) {
@@ -421,6 +458,7 @@ fun HomeScreen(
             AceCard(
                 modifier = Modifier
                     .weight(0.5f)
+                    .walkthroughTarget("home_aspire")
                     .testTag("open_aspire_card"),
                 onClick = onOpenAi
             ) {
@@ -438,7 +476,7 @@ fun HomeScreen(
         val activeV2 = if (method.isV2Ray) {
             state.v2rayProfiles.find { it.id == state.settings.activeV2RayId }
         } else null
-        AceCard {
+        AceCard(modifier = Modifier.walkthroughTarget("home_tunnel_config")) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

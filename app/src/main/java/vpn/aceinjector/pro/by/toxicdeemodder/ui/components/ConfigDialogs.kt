@@ -159,8 +159,8 @@ fun ExportConfigDialog(
                 OutlinedTextField(
                     value = message,
                     onValueChange = { message = it },
-                    label = { Text("Config message (optional)") },
-                    placeholder = { Text("Credits, carrier note, or instructions") },
+                    label = { Text("Config message / HTML (optional)") },
+                    placeholder = { Text("Plain text or HTML: <b>Credits</b>, <br>, <a href=\"https://...\">Link</a>") },
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth().testTag("export_message_input")
                 )
@@ -251,12 +251,16 @@ fun ConfigMessageDialog(
     message: String,
     onDismiss: () -> Unit
 ) {
+    val linkColor = MaterialTheme.colorScheme.primary
+    val formatted = remember(message, linkColor) {
+        RichTextFormatter.parseSafeHtml(message, linkColor = linkColor)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title.ifBlank { "Config Message" }) },
         text = {
             Text(
-                text = message,
+                text = formatted,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.verticalScroll(rememberScrollState())
             )

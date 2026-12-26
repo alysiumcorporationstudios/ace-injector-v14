@@ -48,6 +48,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -75,7 +77,12 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.AceViewModel
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AdPrivacyConsentDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ConfigMessageDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ImportPasswordDialog
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.LocalWalkthroughController
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.SshCredentialsRequiredDialog
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.WalkthroughOverlay
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.buildAceWalkthroughSteps
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.rememberWalkthroughController
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.walkthroughTarget
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.screens.AboutSecurityScreen
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.screens.AccountScreen
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.screens.AppLockScreen
@@ -228,20 +235,33 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 } else {
-                    AceAppShell(
-                        state = state,
-                        viewModel = viewModel,
-                        snackbarHostState = snackbarHostState
-                    )
-
                     var welcomePending by rememberSaveable { mutableStateOf(!prefs.hasSeenWelcomePopup()) }
-                    var telegramPending by rememberSaveable { mutableStateOf(true) }
+                    var telegramPending by rememberSaveable { mutableStateOf(prefs.hasSeenWalkthrough()) }
                     var ratePending by rememberSaveable { mutableStateOf(launchOpenCount >= 2 && launchOpenCount % 2 == 0) }
                     val showAdConsent = state.showAdConsentDialog && !state.account.isPremium
 
                     val versionInfo = state.versionInfo
                     val mustUpdate = versionInfo?.updateBlocked == true
                     val showOptionalUpdate = versionInfo?.updateAvailable == true && !mustUpdate && !state.updateDismissedOptional
+
+                    val blockingDialogVisible = mustUpdate ||
+                        showOptionalUpdate ||
+                        showAdConsent ||
+                        state.showSshRequiredDialog ||
+                        state.pendingImportRaw != null ||
+                        state.pendingConfigMessage != null ||
+                        welcomePending
+
+                    val canAutoStartWalkthrough = !showSplash &&
+                        !blockingDialogVisible &&
+                        !state.settings.walkthroughSeen
+
+                    AceAppShell(
+                        state = state,
+                        viewModel = viewModel,
+                        snackbarHostState = snackbarHostState,
+                        canAutoStartWalkthrough = canAutoStartWalkthrough
+                    )
 
                     if (!showSplash) {
                         if (mustUpdate && versionInfo != null) {
@@ -295,7 +315,7 @@ class MainActivity : ComponentActivity() {
                                     welcomePending = false
                                 }
                             )
-                        } else if (telegramPending) {
+                        } else if (state.settings.walkthroughSeen && telegramPending) {
                             TelegramCommunityDialog(
                                 onJoin = {
                                     telegramPending = false
@@ -303,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onDismiss = { telegramPending = false }
                             )
-                        } else if (ratePending) {
+                        } else if (state.settings.walkthroughSeen && ratePending) {
                             RateAppDialog(
                                 onRate = {
                                     ratePending = false
@@ -482,12 +502,15 @@ private fun RateAppDialog(
 private fun AceAppShell(
     state: vpn.aceinjector.pro.by.toxicdeemodder.ui.AceUiState,
     viewModel: AceViewModel,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    canAutoStartWalkthrough: Boolean = false
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val showTopChrome = topTabs.any { it.route == currentRoute }
+    val walkthroughController = rememberWalkthroughController()
+    var lastReplayTick by rememberSaveable { mutableStateOf(state.walkthroughReplayTick) }
 
     fun navigateTab(route: String) {
         navController.navigate(route) {
@@ -503,49 +526,75 @@ private fun AceAppShell(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
-
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (showTopChrome && !useRail) {
-                    NavigationBar {
-                        topTabs.forEach { tab ->
-                            NavigationBarItem(
-                                selected = currentRoute == tab.route,
-                                onClick = { navigateTab(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1) },
-                                modifier = Modifier.testTag(tab.tag)
-                            )
-                        }
-                    }
-                }
+    // Automatically launch the first-time ID-to-ID walkthrough after onboarding/welcome.
+    LaunchedEffect(canAutoStartWalkthrough) {
+        if (canAutoStartWalkthrough && !walkthroughController.isActive) {
+            runCatching { navigateTab(Routes.HOME) }
+            delay(280)
+            if (!walkthroughController.isActive) {
+                walkthroughController.start(buildAceWalkthroughSteps(state.account.isPremium))
             }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (showTopChrome && useRail) {
-                    NavigationRail {
-                        topTabs.forEach { tab ->
-                            NavigationRailItem(
-                                selected = currentRoute == tab.route,
-                                onClick = { navigateTab(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
-                                modifier = Modifier.testTag(tab.tag)
-                            )
+        }
+    }
+
+    // Replay the walkthrough whenever requested from Settings -> Walkthrough Guide.
+    LaunchedEffect(state.walkthroughReplayTick) {
+        if (state.walkthroughReplayTick > lastReplayTick) {
+            lastReplayTick = state.walkthroughReplayTick
+            runCatching { navigateTab(Routes.HOME) }
+            delay(280)
+            walkthroughController.start(buildAceWalkthroughSteps(state.account.isPremium))
+        }
+    }
+
+    CompositionLocalProvider(LocalWalkthroughController provides walkthroughController) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    if (showTopChrome && !useRail) {
+                        NavigationBar {
+                            topTabs.forEach { tab ->
+                                NavigationBarItem(
+                                    selected = currentRoute == tab.route,
+                                    onClick = { navigateTab(tab.route) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    modifier = Modifier
+                                        .walkthroughTarget(tab.tag)
+                                        .testTag(tab.tag)
+                                )
+                            }
                         }
                     }
                 }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (showTopChrome && useRail) {
+                        NavigationRail {
+                            topTabs.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = currentRoute == tab.route,
+                                    onClick = { navigateTab(tab.route) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label) },
+                                    modifier = Modifier
+                                        .walkthroughTarget(tab.tag)
+                                        .testTag(tab.tag)
+                                )
+                            }
+                        }
+                    }
 
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     NavHost(
                         navController = navController,
                         startDestination = Routes.HOME
@@ -735,8 +784,20 @@ private fun AceAppShell(
                             )
                         }
                     }
+                    }
                 }
             }
+
+            WalkthroughOverlay(
+                controller = walkthroughController,
+                onComplete = {
+                    viewModel.markWalkthroughSeen()
+                    viewModel.emitToast("You're all set! Replay anytime in Settings.")
+                },
+                onSkip = {
+                    viewModel.markWalkthroughSeen()
+                }
+            )
         }
     }
 }

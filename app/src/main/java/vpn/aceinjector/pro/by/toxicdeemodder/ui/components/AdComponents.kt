@@ -38,6 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,11 +88,13 @@ fun AceInlineBannerCard(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() } ?: return
+    val adState by UnityAdsManager.state.collectAsState()
     var loaded by remember { mutableStateOf(false) }
     val retryCountRef = remember { intArrayOf(0) }
     val loadingRef = remember { booleanArrayOf(false) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-    val maxRetries = 3
+    val maxRetries = 4
+    val backoffDelays = remember { longArrayOf(8_000L, 15_000L, 25_000L, 40_000L) }
 
     val bannerView = remember(activity) {
         runCatching {
@@ -104,6 +108,14 @@ fun AceInlineBannerCard(
         }.getOrNull()
     } ?: return
 
+    LaunchedEffect(adState.bannerRefreshTick) {
+        if (adState.bannerRefreshTick > 0 && !loaded && !loadingRef[0]) {
+            retryCountRef[0] = 0
+            loadingRef[0] = true
+            runCatching { bannerView.load() }.onFailure { loadingRef[0] = false }
+        }
+    }
+
     DisposableEffect(bannerView) {
         var disposed = false
         var triggerLoad: (() -> Unit)? = null
@@ -113,8 +125,9 @@ fun AceInlineBannerCard(
                 loadingRef[0] = false
                 android.util.Log.w("AceUnityAds", "Banner load timed out (${retryCountRef[0]}/$maxRetries)")
                 if (retryCountRef[0] < maxRetries) {
+                    val delay = backoffDelays[retryCountRef[0].coerceAtMost(backoffDelays.lastIndex)]
                     retryCountRef[0] += 1
-                    mainHandler.postDelayed({ triggerLoad?.invoke() }, 20_000L)
+                    mainHandler.postDelayed({ triggerLoad?.invoke() }, delay)
                 }
             }
         }
@@ -126,8 +139,8 @@ fun AceInlineBannerCard(
         }
 
         triggerLoad = {
-            val adState = UnityAdsManager.state.value
-            if (!disposed && !loadingRef[0] && !adState.interstitialShowing && !adState.rewardedShowing) {
+            val curState = UnityAdsManager.state.value
+            if (!disposed && !loadingRef[0] && !curState.interstitialShowing && !curState.rewardedShowing) {
                 loadingRef[0] = true
                 mainHandler.removeCallbacks(timeoutRunnable)
                 mainHandler.postDelayed(timeoutRunnable, 15_000L)
@@ -137,7 +150,7 @@ fun AceInlineBannerCard(
                     mainHandler.removeCallbacks(timeoutRunnable)
                     android.util.Log.w("AceUnityAds", "Banner load threw: ${it.message}")
                 }
-            } else if (!disposed && (adState.interstitialShowing || adState.rewardedShowing)) {
+            } else if (!disposed && (curState.interstitialShowing || curState.rewardedShowing)) {
                 mainHandler.removeCallbacks(retryRunnable)
                 mainHandler.postDelayed(retryRunnable, 5_000L)
             }
@@ -177,9 +190,10 @@ fun AceInlineBannerCard(
                     if (!disposed) {
                         loaded = false
                         if (retryCountRef[0] < maxRetries) {
+                            val delay = backoffDelays[retryCountRef[0].coerceAtMost(backoffDelays.lastIndex)]
                             retryCountRef[0] += 1
                             mainHandler.removeCallbacks(retryRunnable)
-                            mainHandler.postDelayed(retryRunnable, 20_000L)
+                            mainHandler.postDelayed(retryRunnable, delay)
                         }
                     }
                 }

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
@@ -185,10 +186,10 @@ fun SettingsScreen(
             }
             item {
                 AceCard {
-                    SettingsSwitchRow("UDP forwarding", "Route UDP packets through gateway", s.udpForward, showProBadge = !isPremium) {
+                    SettingsSwitchRow("UDP forwarding", "Route UDP/QUIC traffic for video, calls & uploads", s.udpForward, showProBadge = false) {
                         viewModel.updateBoolPref("udp_forward", it)
                     }
-                    SettingsSwitchRow("DNS forwarding", "Forward DNS queries over tunnel", s.dnsForward, showProBadge = !isPremium) {
+                    SettingsSwitchRow("DNS forwarding", "Forward DNS queries reliably over the tunnel", s.dnsForward, showProBadge = false) {
                         viewModel.updateBoolPref("dns_forward", it)
                     }
                     SettingsSwitchRow("Data compression", "Compress SSH payload stream", s.dataCompression, showProBadge = !isPremium) {
@@ -470,6 +471,16 @@ fun SettingsScreen(
                     subtitle = state.versionStatusText ?: "Installed v${vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig.VERSION_NAME}",
                     tag = "settings_check_updates",
                     onClick = { viewModel.checkForAppUpdate(manual = true) }
+                )
+            }
+            item {
+                SettingsNavRow(
+                    icon = Icons.Filled.Explore,
+                    tint = AceGold,
+                    title = "Walkthrough Guide",
+                    subtitle = "Replay the step-by-step interactive app tour",
+                    tag = "settings_replay_walkthrough",
+                    onClick = { viewModel.replayWalkthrough() }
                 )
             }
             item {

@@ -59,8 +59,8 @@ data class AppSettingsSnapshot(
     val autoPing: Boolean = false,
     val pingServer: String = "clients3.google.com",
     val pingIntervalSec: Int = 10,
-    val udpForward: Boolean = false,
-    val dnsForward: Boolean = false,
+    val udpForward: Boolean = true,
+    val dnsForward: Boolean = true,
     val dnsPrimary: String = "8.8.8.8",
     val dnsSecondary: String = "8.8.4.4",
     val bufferSendKb: Int = 16,
@@ -85,7 +85,8 @@ data class AppSettingsSnapshot(
     val adConsentDecided: Boolean = false,
     val adConsentGranted: Boolean = false,
     val rewardedCooldownUntilMs: Long = 0L,
-    val serverPickerUnlocked: Boolean = false
+    val serverPickerUnlocked: Boolean = false,
+    val walkthroughSeen: Boolean = false
 ) {
     companion object {
         const val FREE_LIMIT_MS = 10L * 60L * 1000L
@@ -140,8 +141,8 @@ class AcePreferences(context: Context) {
         autoPing = prefs.getBoolean("auto_ping", false),
         pingServer = prefs.getString("ping_server", "clients3.google.com").orEmpty(),
         pingIntervalSec = prefs.getInt("ping_interval", 10),
-        udpForward = prefs.getBoolean("udp_forward", false),
-        dnsForward = prefs.getBoolean("dns_forward", false),
+        udpForward = prefs.getBoolean("udp_forward", true),
+        dnsForward = prefs.getBoolean("dns_forward", true),
         dnsPrimary = prefs.getString("dns_primary", "8.8.8.8").orEmpty(),
         dnsSecondary = prefs.getString("dns_secondary", "8.8.4.4").orEmpty(),
         bufferSendKb = prefs.getInt("buffer_send_kb", 16),
@@ -166,7 +167,8 @@ class AcePreferences(context: Context) {
         adConsentDecided = prefs.getBoolean("ad_consent_decided", false),
         adConsentGranted = prefs.getBoolean("ad_consent_granted", false),
         rewardedCooldownUntilMs = prefs.getLong("rewarded_cooldown_until_ms", 0L),
-        serverPickerUnlocked = prefs.getBoolean("server_picker_unlocked", false)
+        serverPickerUnlocked = prefs.getBoolean("server_picker_unlocked", false),
+        walkthroughSeen = prefs.getBoolean("walkthrough_seen", false)
     )
 
     fun migrateFreeLimitIfNeeded() {
@@ -176,6 +178,21 @@ class AcePreferences(context: Context) {
             update {
                 putLong("remaining_free_ms", clamped)
                 putBoolean("free_limit_10m_migrated", true)
+            }
+        }
+    }
+
+    /**
+     * One-time v15 migration: previous v14 builds saved udp_forward=false and
+     * dns_forward=false by default, which broke streaming/uploads (TikTok, YouTube).
+     * Enable both for all users once while keeping them user-toggleable afterward.
+     */
+    fun migrateNetworkingDefaultsIfNeeded() {
+        if (!prefs.getBoolean("v15_dns_udp_default_migrated", false)) {
+            update {
+                putBoolean("udp_forward", true)
+                putBoolean("dns_forward", true)
+                putBoolean("v15_dns_udp_default_migrated", true)
             }
         }
     }
@@ -238,6 +255,9 @@ class AcePreferences(context: Context) {
     fun hasSeenWelcomePopup(): Boolean = prefs.getBoolean("welcome_popup_seen", false)
     fun markWelcomePopupSeen() { update { putBoolean("welcome_popup_seen", true) } }
 
+    fun hasSeenWalkthrough(): Boolean = prefs.getBoolean("walkthrough_seen", false)
+    fun markWalkthroughSeen() { update { putBoolean("walkthrough_seen", true) } }
+
     fun incrementAppOpenCount(): Int {
         val next = prefs.getInt("app_open_count", 0) + 1
         update { putInt("app_open_count", next) }
@@ -251,6 +271,7 @@ class AcePreferences(context: Context) {
         val consentGranted = prefs.getBoolean("ad_consent_granted", false)
         val cooldown = prefs.getLong("rewarded_cooldown_until_ms", 0L)
         val welcomeSeen = prefs.getBoolean("welcome_popup_seen", false)
+        val walkthroughSeen = prefs.getBoolean("walkthrough_seen", false)
         val pickerUnlocked = prefs.getBoolean("server_picker_unlocked", false)
         val savedTweaks = prefs.getString("saved_offline_tweaks_json", "[]") ?: "[]"
         prefs.edit().clear()
@@ -260,9 +281,11 @@ class AcePreferences(context: Context) {
             .putBoolean("ad_consent_granted", consentGranted)
             .putLong("rewarded_cooldown_until_ms", cooldown)
             .putBoolean("welcome_popup_seen", welcomeSeen)
+            .putBoolean("walkthrough_seen", walkthroughSeen)
             .putBoolean("server_picker_unlocked", pickerUnlocked)
             .putString("saved_offline_tweaks_json", savedTweaks)
             .putBoolean("free_limit_10m_migrated", true)
+            .putBoolean("v15_dns_udp_default_migrated", true)
             .apply()
     }
 

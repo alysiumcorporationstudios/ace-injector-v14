@@ -193,7 +193,7 @@ public class Settings implements SettingsConstants {
       str = "8.8.4.4";
     }
     SharedPreferences.Editor editor = mPrefs.edit();
-    editor.putString(DNSRESOLVER_KEY1, str);
+    editor.putString(DNSRESOLVER_KEY2, str);
     editor.commit();
   }
 
@@ -202,7 +202,7 @@ public class Settings implements SettingsConstants {
       str = "8.8.8.8";
     }
     SharedPreferences.Editor editor = mPrefs.edit();
-    editor.putString(DNSRESOLVER_KEY2, str);
+    editor.putString(DNSRESOLVER_KEY1, str);
     editor.commit();
   }
 

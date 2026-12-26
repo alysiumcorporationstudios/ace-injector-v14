@@ -108,7 +108,8 @@ data class AceUiState(
     val versionStatusText: String? = null,
     val updateDismissedOptional: Boolean = false,
     val serverPickerUnlocked: Boolean = false,
-    val savedOfflineTweaks: List<ServerEntry> = emptyList()
+    val savedOfflineTweaks: List<ServerEntry> = emptyList(),
+    val walkthroughReplayTick: Int = 0
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -176,6 +177,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         prefs.migrateFreeLimitIfNeeded()
+        prefs.migrateNetworkingDefaultsIfNeeded()
         // Sync free-time balance between ConnectionTimeManager and UI snapshot
         val realRem = ConnectionTimeManager.remaining(application)
         val effectiveRem = if (realRem == Long.MAX_VALUE) {
@@ -199,7 +201,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             startTrafficMonitorLoop()
         }
 
-        addLog(LogLevel.INFO, "ACE Injector Pro v14 initialized")
+        addLog(LogLevel.INFO, "ACE Injector Pro v15 initialized")
         if (!supabase.isConfigured) {
             addLog(LogLevel.WARNING, "Supabase keys not set — online sync disabled")
         }
@@ -256,6 +258,15 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppResumed() {
         refreshNetwork()
         syncPrefsState()
+        val s = _state.value.settings
+        val acct = _state.value.account
+        if (s.onboarded && !acct.isPremium && s.adConsentDecided) {
+            UnityAdsManager.ensureReady(
+                context = getApplication(),
+                consentGranted = s.adConsentGranted,
+                isPremium = false
+            )
+        }
         if (supabase.isConfigured) {
             refreshNotificationsQuietly()
             runCatching { NotificationPollService.schedule(getApplication()) }
@@ -335,6 +346,15 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissOptionalUpdate() {
         _state.update { it.copy(updateDismissedOptional = true) }
+    }
+
+    fun markWalkthroughSeen() {
+        prefs.markWalkthroughSeen()
+        _state.update { it.copy(settings = it.settings.copy(walkthroughSeen = true)) }
+    }
+
+    fun replayWalkthrough() {
+        _state.update { it.copy(walkthroughReplayTick = it.walkthroughReplayTick + 1) }
     }
 
     private fun refreshNotificationsQuietly() {
@@ -598,14 +618,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             emitToast("Please wait ${remSec}s before watching another ad.")
             return
         }
-        if (!_state.value.adState.initialized) {
-            if (!_state.value.settings.adConsentDecided) {
-                _state.update { it.copy(showAdConsentDialog = true) }
-                return
-            }
-            UnityAdsManager.initialize(getApplication(), _state.value.settings.adConsentGranted) { msg ->
-                addLog(LogLevel.INFO, msg)
-            }
+        if (!_state.value.adState.initialized && !_state.value.settings.adConsentDecided) {
+            _state.update { it.copy(showAdConsentDialog = true) }
+            return
         }
         UnityAdsManager.showRewarded(
             activity = activity,
@@ -983,14 +998,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             emitToast("Please wait ${remSec}s before watching another ad.")
             return
         }
-        if (!_state.value.adState.initialized) {
-            if (!_state.value.settings.adConsentDecided) {
-                _state.update { it.copy(showAdConsentDialog = true) }
-                return
-            }
-            UnityAdsManager.initialize(getApplication(), _state.value.settings.adConsentGranted) { msg ->
-                addLog(LogLevel.INFO, msg)
-            }
+        if (!_state.value.adState.initialized && !_state.value.settings.adConsentDecided) {
+            _state.update { it.copy(showAdConsentDialog = true) }
+            return
         }
         UnityAdsManager.showRewarded(
             activity = activity,
@@ -1028,14 +1038,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             emitToast("Please wait ${remSec}s before watching another ad.")
             return
         }
-        if (!_state.value.adState.initialized) {
-            if (!_state.value.settings.adConsentDecided) {
-                _state.update { it.copy(showAdConsentDialog = true) }
-                return
-            }
-            UnityAdsManager.initialize(getApplication(), _state.value.settings.adConsentGranted) { msg ->
-                addLog(LogLevel.INFO, msg)
-            }
+        if (!_state.value.adState.initialized && !_state.value.settings.adConsentDecided) {
+            _state.update { it.copy(showAdConsentDialog = true) }
+            return
         }
         UnityAdsManager.showRewarded(
             activity = activity,
@@ -1482,7 +1487,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val premiumBoolKeys = setOf(
-        "udp_forward", "dns_forward", "data_compression", "auto_ping",
+        "data_compression", "auto_ping",
         "kill_switch", "auto_reconnect", "auto_connect_launch", "network_auto_pick",
         "app_lock", "hide_recents"
     )

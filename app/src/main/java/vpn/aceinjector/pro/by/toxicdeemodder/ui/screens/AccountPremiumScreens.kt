@@ -374,6 +374,7 @@ fun AccountScreen(
     }
 
     if (showDevices) {
+        var pendingRemove by remember { mutableStateOf<vpn.aceinjector.pro.by.toxicdeemodder.data.model.DeviceInfo?>(null) }
         AlertDialog(
             onDismissRequest = { showDevices = false },
             title = { Text("Linked devices") },
@@ -385,17 +386,40 @@ fun AccountScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         state.devices.forEach { d ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(d.name, style = MaterialTheme.typography.titleSmall)
-                                    Text("${d.model} • ${d.lastSeen.take(10)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(d.name, style = MaterialTheme.typography.titleSmall)
+                                        if (d.isCurrent) AceChip(label = "THIS", color = ace.success)
+                                    }
+                                    val meta = buildString {
+                                        if (d.model.isNotBlank()) {
+                                            append(d.model)
+                                            append(" • ")
+                                        }
+                                        append(d.lastSeen.ifBlank { "Active" })
+                                    }
+                                    Text(
+                                        meta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                if (d.isCurrent) AceChip(label = "THIS", color = ace.success)
+                                TextButton(
+                                    onClick = { pendingRemove = d },
+                                    modifier = Modifier.testTag("remove_device_button_${d.id}")
+                                ) {
+                                    Text("Remove", color = ace.danger)
+                                }
                             }
                         }
                     }
@@ -405,6 +429,36 @@ fun AccountScreen(
                 Button(onClick = { showDevices = false }) { Text("Close") }
             }
         )
+
+        pendingRemove?.let { dev ->
+            AlertDialog(
+                onDismissRequest = { pendingRemove = null },
+                title = { Text("Remove device?") },
+                text = {
+                    Text(
+                        if (dev.isCurrent) {
+                            "Remove \"${dev.name}\" (this device) from your linked devices list? You can re-register it by signing in again."
+                        } else {
+                            "Remove \"${dev.name}\" from your linked devices list?"
+                        }
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.removeDevice(dev.id)
+                            pendingRemove = null
+                        },
+                        modifier = Modifier.testTag("confirm_remove_device_button")
+                    ) {
+                        Text("Remove")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingRemove = null }) { Text("Cancel") }
+                }
+            )
+        }
     }
 }
 

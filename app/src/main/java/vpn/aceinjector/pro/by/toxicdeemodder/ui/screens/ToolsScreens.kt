@@ -89,6 +89,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AceScreenHeader
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AceSectionLabel
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ExportConfigDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ExportConfigOptions
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.RichTextFormatter
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceBlue
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceCyan
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceGold
@@ -757,12 +758,30 @@ fun AspireAiScreen(
                                     )
                                     .padding(12.dp)
                             ) {
-                                Text(
-                                    text = msg.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (msg.isUser) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
+                                if (msg.isUser) {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    val codeBg = MaterialTheme.colorScheme.surfaceVariant
+                                    val linkColor = MaterialTheme.colorScheme.primary
+                                    val headingColor = MaterialTheme.colorScheme.onSurface
+                                    val formatted = remember(msg.text, codeBg, linkColor, headingColor) {
+                                        RichTextFormatter.parseMarkdown(
+                                            raw = msg.text,
+                                            codeBackground = codeBg,
+                                            linkColor = linkColor,
+                                            headingColor = headingColor
+                                        )
+                                    }
+                                    Text(
+                                        text = formatted,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }

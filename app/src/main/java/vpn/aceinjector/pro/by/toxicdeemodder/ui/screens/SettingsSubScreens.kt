@@ -672,7 +672,7 @@ fun AboutSecurityScreen(
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             AceScreenHeader(
                 title = "About & Security",
-                subtitle = "ACE Injector Pro v14.0",
+                subtitle = "ACE Injector Pro v15.0",
                 onBack = onBack,
                 trailing = {
                     IconButton(onClick = { report = SecurityChecker.runChecks(context) }) {
@@ -687,7 +687,7 @@ fun AboutSecurityScreen(
             ) {
                 item {
                     AceCard {
-                        Text("ACE Injector Pro v14", style = MaterialTheme.typography.titleLarge)
+                        Text("ACE Injector Pro v15", style = MaterialTheme.typography.titleLarge)
                         Text(
                             "Multi-protocol tunnel client with encrypted profile vault, live diagnostics, and adaptive controls.",
                             style = MaterialTheme.typography.bodySmall,
