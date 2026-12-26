@@ -186,30 +186,22 @@ class SpeedBoostAndBannerRefreshTest {
 
     @Test
     fun `quic block rule is moved to the front when already present later`() {
-        val withLateRule = sampleVlessConfig.replace(
-            """"rules": [
-                  {
-                    "type": "field",
-                    "ip": ["geoip:private"],
-                    "outboundTag": "direct"
-                  }
-                ]""",
-            """"rules": [
-                  {
-                    "type": "field",
-                    "ip": ["geoip:private"],
-                    "outboundTag": "direct"
-                  },
-                  {
-                    "type": "field",
-                    "network": "udp",
-                    "port": "443",
-                    "outboundTag": "block"
-                  }
-                ]"""
+        val fixture = JSONObject(sampleVlessConfig)
+        val fixtureRules = fixture.getJSONObject("routing").getJSONArray("rules")
+        fixtureRules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("network", "udp")
+                .put("port", "443")
+                .put("outboundTag", "block")
         )
+        assertEquals(2, fixtureRules.length())
+        assertEquals("direct", fixtureRules.getJSONObject(0).optString("outboundTag"))
+        assertEquals("udp", fixtureRules.getJSONObject(1).optString("network"))
+        assertEquals("443", fixtureRules.getJSONObject(1).optString("port"))
+
         val boosted = JSONObject(
-            AceV2RayBridge.applySpeedBoost(withLateRule, true, SettingsConstants.MUX_MODE_DEFAULT)
+            AceV2RayBridge.applySpeedBoost(fixture.toString(), true, SettingsConstants.MUX_MODE_DEFAULT)
         )
         val rules = boosted.getJSONObject("routing").getJSONArray("rules")
         assertEquals("udp", rules.getJSONObject(0).optString("network"))
@@ -219,9 +211,59 @@ class SpeedBoostAndBannerRefreshTest {
             val r = rules.getJSONObject(it)
             r.optString("network") == "udp" &&
                 r.optString("port") == "443" &&
-                r.optString("outboundTag") == "block"
+                r.optString("outboundTag") == "block" &&
+                !r.has("ip")
         }
         assertEquals(1, quicRuleCount)
+    }
+
+    @Test
+    fun `speed boost preserves a proxy outbound tagged block`() {
+        val colliding = JSONObject(sampleVlessConfig)
+        colliding.getJSONArray("outbounds").getJSONObject(0).put("tag", "block")
+        val boosted = JSONObject(
+            AceV2RayBridge.applySpeedBoost(colliding.toString(), true, SettingsConstants.MUX_MODE_DEFAULT)
+        )
+        val proxy = boosted.getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("vless", proxy.optString("protocol"))
+        assertEquals("block", proxy.optString("tag"))
+
+        val blackhole = (0 until boosted.getJSONArray("outbounds").length()).map {
+            boosted.getJSONArray("outbounds").getJSONObject(it)
+        }.first { it.optString("protocol") == "blackhole" }
+        assertEquals("ace-quic-block", blackhole.optString("tag"))
+        assertEquals(
+            "ace-quic-block",
+            boosted.getJSONObject("routing").getJSONArray("rules").getJSONObject(0).optString("outboundTag")
+        )
+    }
+
+    @Test
+    fun `constrained udp 443 rules are preserved beside the unconditional quic block`() {
+        val fixture = JSONObject(sampleVlessConfig)
+        val fixtureRules = fixture.getJSONObject("routing").getJSONArray("rules")
+        fixtureRules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("network", "udp")
+                .put("port", "443")
+                .put("ip", org.json.JSONArray().put("203.0.113.1"))
+                .put("outboundTag", "block")
+        )
+        val boosted = JSONObject(
+            AceV2RayBridge.applySpeedBoost(fixture.toString(), true, SettingsConstants.MUX_MODE_DEFAULT)
+        )
+        val rules = boosted.getJSONObject("routing").getJSONArray("rules")
+        assertEquals("udp", rules.getJSONObject(0).optString("network"))
+        assertEquals("443", rules.getJSONObject(0).optString("port"))
+        assertFalse(rules.getJSONObject(0).has("ip"))
+        val constrainedKept = (0 until rules.length()).any {
+            val r = rules.getJSONObject(it)
+            r.optString("network") == "udp" &&
+                r.optString("port") == "443" &&
+                r.has("ip")
+        }
+        assertTrue(constrainedKept)
     }
 
     @Test

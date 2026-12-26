@@ -785,28 +785,11 @@ public final class AceV2RayBridge {
         JSONObject primaryProxy = findPrimaryProxy(outbounds);
 
         if (speedBoostEnabled) {
-            // 1. Ensure "block" blackhole outbound exists.
-            boolean hasBlock = false;
-            for (int i = 0; i < outbounds.length(); i++) {
-                JSONObject ob = outbounds.optJSONObject(i);
-                if (ob == null) continue;
-                if ("block".equalsIgnoreCase(ob.optString("tag", ""))) {
-                    hasBlock = true;
-                    if (!"blackhole".equalsIgnoreCase(ob.optString("protocol", ""))) {
-                        ob.put("protocol", "blackhole");
-                    }
-                    break;
-                }
-            }
-            if (!hasBlock) {
-                JSONObject block = new JSONObject();
-                block.put("protocol", "blackhole");
-                block.put("tag", "block");
-                block.put("settings", new JSONObject().put("response", new JSONObject().put("type", "none")));
-                outbounds.put(block);
-            }
+            // 1. Ensure a blackhole outbound exists. Never rewrite an authored
+            // proxy that happens to use the tag "block".
+            String blockTag = ensureQuicBlockOutbound(outbounds);
 
-            // Prepend UDP/443 QUIC block routing rule (idempotent, always first).
+            // Prepend an unconditional UDP/443 QUIC block rule (idempotent, always first).
             JSONObject routing = root.optJSONObject("routing");
             if (routing == null) {
                 routing = new JSONObject();
@@ -818,8 +801,11 @@ public final class AceV2RayBridge {
             if (existingRules != null) {
                 for (int i = 0; i < existingRules.length(); i++) {
                     JSONObject r = existingRules.optJSONObject(i);
-                    if (r != null && isQuicBlockRule(r)) {
-                        if (quicRule == null) quicRule = r;
+                    if (r != null && isUnconditionalQuicBlockRule(r, blockTag)) {
+                        if (quicRule == null) {
+                            quicRule = r;
+                            quicRule.put("outboundTag", blockTag);
+                        }
                         continue;
                     }
                     remaining.put(existingRules.get(i));
@@ -830,7 +816,7 @@ public final class AceV2RayBridge {
                 quicRule.put("type", "field");
                 quicRule.put("network", "udp");
                 quicRule.put("port", "443");
-                quicRule.put("outboundTag", "block");
+                quicRule.put("outboundTag", blockTag);
             }
             org.json.JSONArray newRules = new org.json.JSONArray();
             newRules.put(quicRule);
@@ -875,12 +861,68 @@ public final class AceV2RayBridge {
         return null;
     }
 
-    private static boolean isQuicBlockRule(JSONObject rule) {
+    private static String ensureQuicBlockOutbound(org.json.JSONArray outbounds)
+            throws org.json.JSONException {
+        boolean blockTagTaken = false;
+        for (int i = 0; i < outbounds.length(); i++) {
+            JSONObject ob = outbounds.optJSONObject(i);
+            if (ob == null) continue;
+            String tag = ob.optString("tag", "");
+            if ("block".equalsIgnoreCase(tag)) {
+                if ("blackhole".equalsIgnoreCase(ob.optString("protocol", ""))) {
+                    return "block";
+                }
+                blockTagTaken = true;
+            }
+        }
+        String tag = blockTagTaken ? uniqueOutboundTag(outbounds, "ace-quic-block") : "block";
+        JSONObject block = new JSONObject();
+        block.put("protocol", "blackhole");
+        block.put("tag", tag);
+        block.put("settings", new JSONObject().put("response", new JSONObject().put("type", "none")));
+        outbounds.put(block);
+        return tag;
+    }
+
+    private static String uniqueOutboundTag(org.json.JSONArray outbounds, String base) {
+        if (!hasOutboundTag(outbounds, base)) return base;
+        for (int i = 2; i < 100; i++) {
+            String candidate = base + "-" + i;
+            if (!hasOutboundTag(outbounds, candidate)) return candidate;
+        }
+        return base + "-" + System.currentTimeMillis();
+    }
+
+    private static boolean hasOutboundTag(org.json.JSONArray outbounds, String tag) {
+        for (int i = 0; i < outbounds.length(); i++) {
+            JSONObject ob = outbounds.optJSONObject(i);
+            if (ob != null && tag.equalsIgnoreCase(ob.optString("tag", ""))) return true;
+        }
+        return false;
+    }
+
+    private static boolean isUnconditionalQuicBlockRule(JSONObject rule, String blockTag) {
         if (rule == null) return false;
         if (!"udp".equalsIgnoreCase(rule.optString("network", ""))) return false;
-        if (!"block".equalsIgnoreCase(rule.optString("outboundTag", ""))) return false;
+        if (!blockTag.equalsIgnoreCase(rule.optString("outboundTag", ""))) return false;
         String port = rule.optString("port", "").trim();
-        return "443".equals(port);
+        if (!"443".equals(port)) return false;
+        String[] constraints = {
+                "ip", "domain", "source", "sourcePort", "user", "inboundTag",
+                "protocol", "attrs", "header", "balancerTag", "resolver"
+        };
+        for (String key : constraints) {
+            if (!rule.has(key) || rule.isNull(key)) continue;
+            Object value = rule.opt(key);
+            if (value instanceof org.json.JSONArray && ((org.json.JSONArray) value).length() == 0) {
+                continue;
+            }
+            if (value instanceof String && ((String) value).trim().isEmpty()) {
+                continue;
+            }
+            return false;
+        }
+        return true;
     }
 
     private static void applyMuxOverride(JSONObject primaryProxy, String globalMuxMode)

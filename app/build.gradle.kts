@@ -12,10 +12,22 @@ val envProps = Properties().apply {
     }
 }
 
+fun normalizeSecret(raw: String?): String {
+    var value = raw?.trim().orEmpty()
+    if (value.length >= 2) {
+        val first = value.first()
+        val last = value.last()
+        if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+            value = value.substring(1, value.length - 1).trim()
+        }
+    }
+    return value
+}
+
 fun secretOrDefault(key: String, default: String = ""): String {
-    val fromEnv = System.getenv(key)?.trim()
-    if (!fromEnv.isNullOrEmpty()) return fromEnv
-    val fromFile = envProps.getProperty(key, "").trim().trim('"')
+    val fromEnv = normalizeSecret(System.getenv(key))
+    if (fromEnv.isNotEmpty()) return fromEnv
+    val fromFile = normalizeSecret(envProps.getProperty(key, ""))
     return fromFile.ifEmpty { default }
 }
 
