@@ -373,10 +373,48 @@ public class TransportManager
 		}
 	}
 
+	/**
+	 * Optional Speed Boost (Turbo Mode) socket buffer overrides applied to outgoing
+	 * SSH/proxy sockets before connect(). A value of {@code <= 0} leaves the OS default.
+	 */
+	public static volatile int preferredSendBufferBytes = 0;
+	public static volatile int preferredRecvBufferBytes = 0;
+
+	public static void applySocketBufferTuning(Socket sock)
+	{
+		if (sock == null)
+			return;
+		int snd = preferredSendBufferBytes;
+		int rcv = preferredRecvBufferBytes;
+		if (snd > 0)
+		{
+			try
+			{
+				if (sock.getSendBufferSize() < snd)
+					sock.setSendBufferSize(snd);
+			}
+			catch (Exception ignore)
+			{
+			}
+		}
+		if (rcv > 0)
+		{
+			try
+			{
+				if (sock.getReceiveBufferSize() < rcv)
+					sock.setReceiveBufferSize(rcv);
+			}
+			catch (Exception ignore)
+			{
+			}
+		}
+	}
+
 	private Socket connectDirect(String hostname, int port, int connectTimeout, int readTimeout)
 		throws IOException
 	{
 		Socket sock = new Socket();
+		applySocketBufferTuning(sock);
 		if (sourceAddress != null)
 		{
 			InetAddress sourceaddr = createInetAddress(this.sourceAddress);

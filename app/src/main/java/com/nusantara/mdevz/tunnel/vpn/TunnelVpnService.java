@@ -127,7 +127,11 @@ public class TunnelVpnService extends VpnService {
   }
 
   public VpnService.Builder newBuilder() {
-    return new VpnService.Builder();
+    VpnService.Builder builder = new VpnService.Builder();
+    if (new com.nusantara.mdevz.config.Settings(this).isSpeedBoostEnabled()) {
+      builder.setMtu(com.nusantara.mdevz.config.Settings.SPEED_BOOST_MTU);
+    }
+    return builder;
   }
 
   // Broadcast non-user-initiated VPN disconnect.

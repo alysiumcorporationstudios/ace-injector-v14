@@ -65,6 +65,7 @@ public class SSLProxy implements ProxyData {
 
     // 1) ONE single TCP connection (KPN pattern). NO dummy HTTPS request. NO abandoned socket.
     Socket raw = new Socket();
+    com.trilead.ssh2.transport.TransportManager.applySocketBufferTuning(raw);
     raw.connect(new InetSocketAddress(stunnelServer, stunnelPort), cTimeout);
     raw.setSoTimeout(rTimeout);
 

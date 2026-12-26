@@ -213,7 +213,13 @@ class CoreVpnService : VpnService(), ServiceControl {
         val bypassLan = SettingsManager.routingRulesetsBypassLan()
 
         // Configure IPv4 settings
-        builder.setMtu(SettingsManager.getVpnMtu())
+        val baseMtu = SettingsManager.getVpnMtu()
+        val effectiveMtu = if (com.nusantara.mdevz.config.Settings(this).isSpeedBoostEnabled()) {
+            minOf(baseMtu, com.nusantara.mdevz.config.SettingsConstants.SPEED_BOOST_MTU)
+        } else {
+            baseMtu
+        }
+        builder.setMtu(effectiveMtu)
         builder.addAddress(vpnConfig.ipv4Client, 30)
 
         // Configure routing rules

@@ -129,6 +129,7 @@ object UnityAdsManager {
     internal const val SHOW_STUCK_TIMEOUT_MS = 90_000L
     internal const val PENDING_REWARD_TTL_MS = 20_000L
     internal const val MAX_AUTO_RETRIES = 4
+    internal const val POST_CONNECT_REFRESH_DELAY_MS = 1_500L
     private val BACKOFF_MS = longArrayOf(5_000L, 12_000L, 25_000L, 45_000L)
 
     internal var backend: AdsSdkBackend = RealUnityAdsBackend
@@ -147,6 +148,7 @@ object UnityAdsManager {
     private var initAttemptToken: Int = 0
     private var rewardedAttemptToken: Int = 0
     private var interstitialAttemptToken: Int = 0
+    private val postConnectRefreshRef = java.util.concurrent.atomic.AtomicReference<Runnable?>(null)
 
     private val _state = MutableStateFlow(AdRuntimeState())
     val state: StateFlow<AdRuntimeState> = _state.asStateFlow()
@@ -258,6 +260,7 @@ object UnityAdsManager {
                                 initialized = true,
                                 initializing = false,
                                 initRetryCount = 0,
+                                bannerRefreshTick = it.bannerRefreshTick + 1,
                                 lastMessage = null
                             )
                         }
@@ -348,6 +351,40 @@ object UnityAdsManager {
             }
             _state.update { it.copy(bannerRefreshTick = it.bannerRefreshTick + 1) }
         }
+    }
+
+    /**
+     * Schedules a post-connect Unity Ads readiness check and banner refresh on the main thread
+     * after routes have settled. Respects premium ad-free state and saved privacy consent.
+     */
+    @JvmStatic
+    fun schedulePostConnectRefresh(
+        context: Context,
+        delayMs: Long = POST_CONNECT_REFRESH_DELAY_MS
+    ) {
+        val appCtx = context.applicationContext
+        val isPremium = runCatching {
+            com.nusantara.injector.account.AccountManager.isPremium(appCtx)
+        }.getOrDefault(false)
+        if (isPremium) return
+
+        val consentGranted = runCatching {
+            appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+                .getBoolean("ad_consent_granted", false)
+        }.getOrDefault(lastConsentGranted)
+
+        val safeDelay = delayMs.coerceAtLeast(0L)
+        val runnable = Runnable {
+            postConnectRefreshRef.set(null)
+            val stillPremium = runCatching {
+                com.nusantara.injector.account.AccountManager.isPremium(appCtx)
+            }.getOrDefault(false)
+            if (!stillPremium) {
+                ensureReady(appCtx, consentGranted, isPremium = false)
+            }
+        }
+        postConnectRefreshRef.getAndSet(runnable)?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.postDelayed(runnable, safeDelay)
     }
 
     fun loadInterstitial(force: Boolean = false) {
@@ -671,6 +708,7 @@ object UnityAdsManager {
     @VisibleForTesting
     internal fun resetForTesting(testBackend: AdsSdkBackend? = null) {
         mainHandler.removeCallbacksAndMessages(null)
+        postConnectRefreshRef.set(null)
         initAttemptToken++
         rewardedAttemptToken++
         interstitialAttemptToken++

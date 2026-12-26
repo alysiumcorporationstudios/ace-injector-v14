@@ -253,7 +253,15 @@ public class Tunnel
                                 }
                         }
 
-                        // set MTU
+                        // set MTU (mobile-optimized 1380 when Speed Boost is enabled)
+                        boolean speedBoost = new com.nusantara.mdevz.config.Settings(
+                                mHostService.getContext()).isSpeedBoostEnabled();
+                        mMtu = speedBoost
+                                ? com.nusantara.mdevz.config.Settings.SPEED_BOOST_MTU
+                                : TunnelConstants.VPN_INTERFACE_MTU;
+                        if (speedBoost) {
+                                SkStatus.logInfo("Speed Boost (Turbo Mode): TUN MTU set to " + mMtu);
+                        }
                         String release = Build.VERSION.RELEASE;
                         if ((Build.VERSION.SDK_INT == Build.VERSION_CODES.KITKAT && !release.startsWith("4.4.3")
                 && !release.startsWith("4.4.4") && !release.startsWith("4.4.5") && !release.startsWith("4.4.6"))

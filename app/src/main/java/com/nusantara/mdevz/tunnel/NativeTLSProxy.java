@@ -36,6 +36,7 @@ public class NativeTLSProxy implements ProxyData {
     int rTimeout = readTimeout > 0 ? readTimeout : 15000;
 
     Socket raw = new Socket();
+    com.trilead.ssh2.transport.TransportManager.applySocketBufferTuning(raw);
     raw.connect(new InetSocketAddress(stunnelServer, stunnelPort), cTimeout);
     raw.setSoTimeout(rTimeout);
 

@@ -50,4 +50,15 @@ public interface SettingsConstants {
   // NEW: Advanced Connection Tweaks
   public static final String OBFUSCATION_ENABLED = "obfuscationEnabled",
       NATIVE_TLS_ENABLED = "nativeTlsEnabled", SLOW_NETWORK_MODE = "slowNetworkMode";
+  // Global Speed Boost (Turbo Mode) & MUX override
+  public static final String SPEED_BOOST_KEY = "speed_boost_enabled",
+      GLOBAL_MUX_MODE_KEY = "global_mux_mode",
+      SSH_SEND_BUFFER_KB = "buffer_send_kb",
+      SSH_RECV_BUFFER_KB = "buffer_recv_kb";
+  public static final String MUX_MODE_DEFAULT = "default",
+      MUX_MODE_OFF = "off",
+      MUX_MODE_ON = "on";
+  public static final int SPEED_BOOST_MTU = 1380,
+      SPEED_BOOST_SEND_BUFFER_KB = 64,
+      SPEED_BOOST_RECV_BUFFER_KB = 128;
 }

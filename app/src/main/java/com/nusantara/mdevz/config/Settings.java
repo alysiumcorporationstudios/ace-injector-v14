@@ -272,6 +272,72 @@ public class Settings implements SettingsConstants {
   }
 
   /**
+   * Global Speed Boost (Turbo Mode) & MUX override.
+   * Stored in SecurePreferences (primary) and mirrored to default prefs so both
+   * Compose UI and tunnel services share one consistent source of truth.
+   */
+  public boolean isSpeedBoostEnabled() {
+    if (mPrefsPrivate.contains(SPEED_BOOST_KEY)) {
+      return mPrefsPrivate.getBoolean(SPEED_BOOST_KEY, false);
+    }
+    return mPrefs.getBoolean(SPEED_BOOST_KEY, false);
+  }
+
+  public void setSpeedBoostEnabled(boolean enabled) {
+    mPrefsPrivate.edit().putBoolean(SPEED_BOOST_KEY, enabled).apply();
+    mPrefs.edit().putBoolean(SPEED_BOOST_KEY, enabled).apply();
+  }
+
+  public String getGlobalMuxMode() {
+    String raw = mPrefsPrivate.contains(GLOBAL_MUX_MODE_KEY)
+        ? mPrefsPrivate.getString(GLOBAL_MUX_MODE_KEY, MUX_MODE_DEFAULT)
+        : mPrefs.getString(GLOBAL_MUX_MODE_KEY, MUX_MODE_DEFAULT);
+    if (MUX_MODE_OFF.equalsIgnoreCase(raw)) return MUX_MODE_OFF;
+    if (MUX_MODE_ON.equalsIgnoreCase(raw)) return MUX_MODE_ON;
+    return MUX_MODE_DEFAULT;
+  }
+
+  public void setGlobalMuxMode(String mode) {
+    String normalized = MUX_MODE_DEFAULT;
+    if (MUX_MODE_OFF.equalsIgnoreCase(mode)) normalized = MUX_MODE_OFF;
+    else if (MUX_MODE_ON.equalsIgnoreCase(mode)) normalized = MUX_MODE_ON;
+    mPrefsPrivate.edit().putString(GLOBAL_MUX_MODE_KEY, normalized).apply();
+    mPrefs.edit().putString(GLOBAL_MUX_MODE_KEY, normalized).apply();
+  }
+
+  public int getEffectiveSshSendBufferKb() {
+    int configured = mPrefsPrivate.contains(SSH_SEND_BUFFER_KB)
+        ? safeInt(mPrefsPrivate, SSH_SEND_BUFFER_KB, 16)
+        : safeInt(mPrefs, SSH_SEND_BUFFER_KB, 16);
+    if (isSpeedBoostEnabled()) {
+      return Math.max(configured, SPEED_BOOST_SEND_BUFFER_KB);
+    }
+    return Math.max(0, configured);
+  }
+
+  public int getEffectiveSshRecvBufferKb() {
+    int configured = mPrefsPrivate.contains(SSH_RECV_BUFFER_KB)
+        ? safeInt(mPrefsPrivate, SSH_RECV_BUFFER_KB, 32)
+        : safeInt(mPrefs, SSH_RECV_BUFFER_KB, 32);
+    if (isSpeedBoostEnabled()) {
+      return Math.max(configured, SPEED_BOOST_RECV_BUFFER_KB);
+    }
+    return Math.max(0, configured);
+  }
+
+  private static int safeInt(SharedPreferences sp, String key, int fallback) {
+    try {
+      return sp.getInt(key, fallback);
+    } catch (ClassCastException e) {
+      try {
+        return Integer.parseInt(sp.getString(key, String.valueOf(fallback)));
+      } catch (Exception ignored) {
+        return fallback;
+      }
+    }
+  }
+
+  /**
    * Utils
    */
 

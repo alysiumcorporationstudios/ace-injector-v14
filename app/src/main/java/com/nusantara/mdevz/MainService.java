@@ -493,6 +493,14 @@ public class MainService extends Service implements SkStatus.StateListener {
           com.nusantara.injector.util.NotifSound.play(this);
         } catch (Throwable ignored) {
         }
+        if (mPrefs.getPrefsPrivate().getInt(Settings.TUNNELTYPE_KEY,
+            Settings.bTUNNEL_TYPE_SSH_DIRECT) != Settings.bTUNNEL_TYPE_V2RAY) {
+          try {
+            vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
+                .schedulePostConnectRefresh(getApplicationContext(), 1500L);
+          } catch (Throwable ignored) {
+          }
+        }
       }
     } else {
       connectedSoundPlayed = false;

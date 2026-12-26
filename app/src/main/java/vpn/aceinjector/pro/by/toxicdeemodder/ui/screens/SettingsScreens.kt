@@ -274,6 +274,41 @@ fun SettingsScreen(
             item { AceSectionLabel("Performance & Sharing") }
             item {
                 AceCard {
+                    SettingsSwitchRow(
+                        title = "Speed Boost (Turbo Mode)",
+                        subtitle = "Block QUIC stalls, tune TCP Fast Open, MTU 1380 & fast buffers. Applies on next connect (or reconnect).",
+                        checked = s.speedBoostEnabled,
+                        showProBadge = false,
+                        tag = "settings_speed_boost_switch"
+                    ) {
+                        viewModel.setSpeedBoostEnabled(it)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Global MUX Mode", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Override V2Ray multiplexing across tweaks. Applies on next connect (or reconnect).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "default" to "Default",
+                            "off" to "Off — Max Speed",
+                            "on" to "On — High Latency"
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = s.globalMuxMode.equals(key, ignoreCase = true),
+                                onClick = { viewModel.setGlobalMuxMode(key) },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("settings_mux_mode_$key")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Send buffer: ${s.bufferSendKb} KB", style = MaterialTheme.typography.labelLarge)
                         if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
@@ -640,11 +675,13 @@ private fun SettingsSwitchRow(
     subtitle: String,
     checked: Boolean,
     showProBadge: Boolean = false,
+    tag: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .let { if (tag != null) it.testTag(tag) else it }
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

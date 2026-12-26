@@ -1495,7 +1495,32 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     fun updateBoolPref(key: String, value: Boolean) {
         if (key in premiumBoolKeys && value && !requirePremium("This advanced setting")) return
         prefs.update { putBoolean(key, value) }
+        if (key == com.nusantara.mdevz.config.SettingsConstants.SPEED_BOOST_KEY) {
+            com.nusantara.mdevz.config.Settings(getApplication()).setSpeedBoostEnabled(value)
+        }
         syncPrefsState()
+    }
+
+    fun setSpeedBoostEnabled(enabled: Boolean) {
+        prefs.update { putBoolean(com.nusantara.mdevz.config.SettingsConstants.SPEED_BOOST_KEY, enabled) }
+        com.nusantara.mdevz.config.Settings(getApplication()).setSpeedBoostEnabled(enabled)
+        syncPrefsState()
+        emitToast(
+            if (enabled) "Speed Boost enabled — applies on next connect"
+            else "Speed Boost disabled — applies on next connect"
+        )
+    }
+
+    fun setGlobalMuxMode(mode: String) {
+        val normalized = when (mode.lowercase()) {
+            com.nusantara.mdevz.config.SettingsConstants.MUX_MODE_OFF -> com.nusantara.mdevz.config.SettingsConstants.MUX_MODE_OFF
+            com.nusantara.mdevz.config.SettingsConstants.MUX_MODE_ON -> com.nusantara.mdevz.config.SettingsConstants.MUX_MODE_ON
+            else -> com.nusantara.mdevz.config.SettingsConstants.MUX_MODE_DEFAULT
+        }
+        prefs.update { putString(com.nusantara.mdevz.config.SettingsConstants.GLOBAL_MUX_MODE_KEY, normalized) }
+        com.nusantara.mdevz.config.Settings(getApplication()).setGlobalMuxMode(normalized)
+        syncPrefsState()
+        emitToast("MUX mode updated — applies on next connect")
     }
 
     fun updateIntPref(key: String, value: Int) {
@@ -1515,6 +1540,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateStringPref(key: String, value: String) {
         prefs.update { putString(key, value) }
+        if (key == com.nusantara.mdevz.config.SettingsConstants.GLOBAL_MUX_MODE_KEY) {
+            com.nusantara.mdevz.config.Settings(getApplication()).setGlobalMuxMode(value)
+        }
         syncPrefsState()
     }
 

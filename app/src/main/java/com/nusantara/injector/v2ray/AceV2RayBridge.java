@@ -377,9 +377,20 @@ public final class AceV2RayBridge {
                 if (dns.length() > 0) dns.append(',');
                 dns.append(dns2.trim());
             }
+            Settings aceSettings = new Settings(context);
+            boolean speedBoost = aceSettings.isSpeedBoostEnabled();
             if (dns.length() > 0) {
                 MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_VPN_DNS, dns.toString());
+            } else if (speedBoost) {
+                MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_VPN_DNS, "1.1.1.1,8.8.8.8");
             }
+
+            // Mobile-optimized TUN MTU mirrored through MMKV so :daemon CoreVpnService
+            // immediately sees the right MTU across processes.
+            MmkvManager.INSTANCE.encodeSettings(
+                    AppConfig.PREF_VPN_MTU,
+                    String.valueOf(speedBoost ? Settings.SPEED_BOOST_MTU : AppConfig.VPN_MTU)
+            );
         } catch (Exception ignored) {
             // Seeding is best-effort; upstream defaults apply otherwise.
         }
@@ -546,6 +557,7 @@ public final class AceV2RayBridge {
                         + "</font></strong>");
                 SkStatus.updateStateString(SkStatus.SSH_CONECTADO,
                         "Connected - " + activeRemarks);
+                schedulePostConnectAdRefresh();
                 return;
             }
             // Failure path: keep the VPN up for 10 s (slow handshakes / captive
@@ -589,6 +601,7 @@ public final class AceV2RayBridge {
                             + via2 + "</font></strong>");
                     SkStatus.updateStateString(SkStatus.SSH_CONECTADO,
                             "Connected - " + activeRemarks);
+                    schedulePostConnectAdRefresh();
                     return;
                 }
             }
@@ -679,10 +692,159 @@ public final class AceV2RayBridge {
             if (!system.has("statsOutboundDownlink")) {
                 system.put("statsOutboundDownlink", true);
             }
+
+            // ACE Speed Boost (Turbo Mode): applies identically to both local
+            // profiles and server-delivered V2Ray configs.
+            Settings aceSettings = new Settings(context);
+            boolean speedBoost = aceSettings.isSpeedBoostEnabled();
+            String muxMode = aceSettings.getGlobalMuxMode();
+            if (speedBoost) {
+                applySpeedBoostToRoot(root, true, muxMode);
+                SkStatus.logInfo("Speed Boost (Turbo Mode): QUIC block, TCP Fast Open, MTU "
+                        + Settings.SPEED_BOOST_MTU + ", MUX=" + muxMode);
+            }
             return root.toString();
         } catch (Exception e) {
             // Start without the pipe rather than failing the connection.
             return runtimeJson;
+        }
+    }
+
+    /**
+     * Applies global Speed Boost (Turbo Mode) optimizations to an Xray runtime JSON:
+     *  1. Ensures a "block" (blackhole) outbound exists and prepends a UDP/443 QUIC block rule
+     *     so apps like YouTube and Chrome fall back immediately to TCP instead of stalling.
+     *  2. Adds tcpFastOpen=true and tcpKeepAliveIdle=60 to streamSettings.sockopt on the primary
+     *     proxy outbound without overwriting existing keys such as dialerProxy.
+     *  3. Applies global MUX override ("off" -> enabled=false, "on" -> enabled=true/concurrency=8,
+     *     "default" -> leave config unchanged).
+     */
+    public static String applySpeedBoost(String runtimeJson, boolean speedBoostEnabled, String globalMuxMode) {
+        if (!speedBoostEnabled || runtimeJson == null || runtimeJson.trim().isEmpty()) {
+            return runtimeJson;
+        }
+        try {
+            JSONObject root = new JSONObject(runtimeJson);
+            applySpeedBoostToRoot(root, true, globalMuxMode);
+            return root.toString();
+        } catch (Exception e) {
+            return runtimeJson;
+        }
+    }
+
+    private static void applySpeedBoostToRoot(JSONObject root, boolean speedBoostEnabled, String globalMuxMode)
+            throws org.json.JSONException {
+        if (!speedBoostEnabled || root == null) return;
+
+        // 1. Ensure "block" blackhole outbound exists.
+        org.json.JSONArray outbounds = root.optJSONArray("outbounds");
+        if (outbounds == null) {
+            outbounds = new org.json.JSONArray();
+            root.put("outbounds", outbounds);
+        }
+        boolean hasBlock = false;
+        JSONObject primaryProxy = null;
+        for (int i = 0; i < outbounds.length(); i++) {
+            JSONObject ob = outbounds.optJSONObject(i);
+            if (ob == null) continue;
+            if ("block".equalsIgnoreCase(ob.optString("tag", ""))) {
+                hasBlock = true;
+            }
+            if (primaryProxy == null) {
+                String proto = ob.optString("protocol", "");
+                if (proto.matches("(?i)vmess|vless|trojan|shadowsocks")) {
+                    primaryProxy = ob;
+                }
+            }
+        }
+        if (!hasBlock) {
+            JSONObject block = new JSONObject();
+            block.put("protocol", "blackhole");
+            block.put("tag", "block");
+            block.put("settings", new JSONObject().put("response", new JSONObject().put("type", "none")));
+            outbounds.put(block);
+        }
+
+        // Prepend UDP/443 QUIC block routing rule (idempotent).
+        JSONObject routing = root.optJSONObject("routing");
+        if (routing == null) {
+            routing = new JSONObject();
+            root.put("routing", routing);
+        }
+        org.json.JSONArray existingRules = routing.optJSONArray("rules");
+        boolean hasQuicRule = false;
+        if (existingRules != null) {
+            for (int i = 0; i < existingRules.length(); i++) {
+                JSONObject r = existingRules.optJSONObject(i);
+                if (r == null) continue;
+                if ("udp".equalsIgnoreCase(r.optString("network", ""))
+                        && "443".equals(r.optString("port", "").trim())
+                        && "block".equalsIgnoreCase(r.optString("outboundTag", ""))) {
+                    hasQuicRule = true;
+                    break;
+                }
+            }
+        }
+        if (!hasQuicRule) {
+            JSONObject quicRule = new JSONObject();
+            quicRule.put("type", "field");
+            quicRule.put("network", "udp");
+            quicRule.put("port", "443");
+            quicRule.put("outboundTag", "block");
+            org.json.JSONArray newRules = new org.json.JSONArray();
+            newRules.put(quicRule);
+            if (existingRules != null) {
+                for (int i = 0; i < existingRules.length(); i++) {
+                    newRules.put(existingRules.get(i));
+                }
+            }
+            routing.put("rules", newRules);
+        }
+
+        if (primaryProxy != null) {
+            // 2. TCP sockopt tuning (preserve existing fields like dialerProxy).
+            JSONObject stream = primaryProxy.optJSONObject("streamSettings");
+            if (stream == null) {
+                stream = new JSONObject();
+                primaryProxy.put("streamSettings", stream);
+            }
+            JSONObject sockopt = stream.optJSONObject("sockopt");
+            if (sockopt == null) {
+                sockopt = new JSONObject();
+                stream.put("sockopt", sockopt);
+            }
+            sockopt.put("tcpFastOpen", true);
+            sockopt.put("tcpKeepAliveIdle", 60);
+
+            // 3. Global MUX override.
+            String mode = globalMuxMode == null ? Settings.MUX_MODE_DEFAULT : globalMuxMode.trim();
+            if (Settings.MUX_MODE_OFF.equalsIgnoreCase(mode)) {
+                JSONObject mux = primaryProxy.optJSONObject("mux");
+                if (mux == null) {
+                    mux = new JSONObject();
+                    primaryProxy.put("mux", mux);
+                }
+                mux.put("enabled", false);
+            } else if (Settings.MUX_MODE_ON.equalsIgnoreCase(mode)) {
+                JSONObject mux = primaryProxy.optJSONObject("mux");
+                if (mux == null) {
+                    mux = new JSONObject();
+                    primaryProxy.put("mux", mux);
+                }
+                mux.put("enabled", true);
+                mux.put("concurrency", 8);
+            }
+        }
+    }
+
+    private static void schedulePostConnectAdRefresh() {
+        try {
+            Context ctx = appContext;
+            if (ctx != null) {
+                vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
+                        .schedulePostConnectRefresh(ctx, 1500L);
+            }
+        } catch (Throwable ignored) {
         }
     }
 

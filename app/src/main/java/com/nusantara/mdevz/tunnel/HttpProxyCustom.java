@@ -61,6 +61,7 @@ public class HttpProxyCustom implements ProxyData {
   public Socket openConnection(String hostname, int port, int connectTimeout, int readTimeout)
       throws IOException {
     sock = new Socket();
+    TransportManager.applySocketBufferTuning(sock);
 
     // FIX: stage logging so it is always visible where the connection stalls
     SkStatus.logInfo("Proxy : connecting to " + this.proxyHost + ":" + this.proxyPort + " ...");

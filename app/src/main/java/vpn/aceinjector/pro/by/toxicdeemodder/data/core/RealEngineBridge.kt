@@ -121,6 +121,21 @@ object RealEngineBridge {
         priv.putString(SettingsConstants.PORTA_LOCAL_KEY, "1080")
         pub.putString(SettingsConstants.MAXIMO_THREADS_KEY, "8")
 
+        // Global Speed Boost (Turbo Mode), MUX override & SSH buffer preferences
+        priv.putBoolean(SettingsConstants.SPEED_BOOST_KEY, s.speedBoostEnabled)
+        pub.putBoolean(SettingsConstants.SPEED_BOOST_KEY, s.speedBoostEnabled)
+        val normalizedMux = when (s.globalMuxMode.lowercase()) {
+            SettingsConstants.MUX_MODE_OFF -> SettingsConstants.MUX_MODE_OFF
+            SettingsConstants.MUX_MODE_ON -> SettingsConstants.MUX_MODE_ON
+            else -> SettingsConstants.MUX_MODE_DEFAULT
+        }
+        priv.putString(SettingsConstants.GLOBAL_MUX_MODE_KEY, normalizedMux)
+        pub.putString(SettingsConstants.GLOBAL_MUX_MODE_KEY, normalizedMux)
+        priv.putInt(SettingsConstants.SSH_SEND_BUFFER_KB, s.bufferSendKb)
+        pub.putInt(SettingsConstants.SSH_SEND_BUFFER_KB, s.bufferSendKb)
+        priv.putInt(SettingsConstants.SSH_RECV_BUFFER_KB, s.bufferRecvKb)
+        pub.putInt(SettingsConstants.SSH_RECV_BUFFER_KB, s.bufferRecvKb)
+
         priv.apply()
         pub.apply()
 
