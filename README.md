@@ -36,3 +36,5 @@ Native tunnel libraries used by this v15 build live under `app/libs/` (`libv2ray
 ./gradlew assembleRelease
 ```
 Requires JDK 21 and Android SDK 36.
+
+`assembleRelease` currently uses the project's existing debug signing config and a **local, untracked** `debug.keystore` (generated on first build if missing). Those APKs are for local testing. Distribute production builds only with a private release key that stays outside the repository.

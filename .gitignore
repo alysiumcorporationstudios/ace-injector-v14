@@ -6,9 +6,12 @@ local.properties
 *.ap_
 *.aab
 
-# Local secrets
+# Local secrets and signing material
 .env
 .env.*
+debug.keystore
+*.keystore
+*.jks
 
 # IDE
 .idea/
