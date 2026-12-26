@@ -36,8 +36,8 @@ import kotlin.coroutines.resume
 /**
  * Live Supabase adapter delegating directly to the ported Java backend
  * (`SupabaseAccountClient`, `AccountManager`, `AceApi`, `NotificationsRepo`,
- * `DeviceRegistry`, and `OfflineServers`) matching the exact deployed schema
- * in `supabase_schema.sql` and `supabase_migration_v2.sql`.
+ * `DeviceRegistry`, and `OfflineServers`) matching the deployed ACE Injector v15
+ * backend schema.
  */
 class SupabaseClient(
     private val context: Context,

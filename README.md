@@ -1,6 +1,8 @@
-# ACE Injector v14 (Kotlin & Jetpack Compose)
+# ACE Injector v15 (Kotlin & Jetpack Compose)
 
-A modern Android rewrite of **ACE Injector v14** using **Kotlin**, **Jetpack Compose**, **Material 3**, and **Gradle (Kotlin DSL)**.
+A modern Android rewrite of **ACE Injector v15** using **Kotlin**, **Jetpack Compose**, **Material 3**, and **Gradle (Kotlin DSL)**.
+
+The installed app version is **15.0** (`versionName` in `app/build.gradle.kts`).
 
 ## Key Features
 - **Home Tunnel Dashboard**: Hero connect card with `VpnService.prepare()` permission flow, live `TrafficStats` delta telemetry, free-tier countdown timer, server picker bottom sheet with offline caching, payload generator (Vodacom, MTN, Telkom, CellC, Universal, Gaming), and proxy/SNI dialogs.
@@ -10,8 +12,8 @@ A modern Android rewrite of **ACE Injector v14** using **Kotlin**, **Jetpack Com
 - **Community & Account**: Live category-filtered community feed with voting and developer replies, Google OAuth PKCE via Custom Tabs, voucher redemption, Polar checkout & portal links, referral code, linked devices viewer, and ACE Premium perks screen.
 - **Adaptive UI & Customization**: Edge-to-edge layout switching between `NavigationBar` and `NavigationRail`, Light/Dark/System & AMOLED modes, 7 accent colors, 6 bundled fonts + system font, 3 notification sounds (`.wav` live preview), Split Tunneling, DNS Presets, Scheduled Connects, Data Alerts, and App Lock / `FLAG_SECURE`.
 
-## Configuration (Secrets Panel)
-Online sync, Google OAuth, community feed, notifications, and server lists use Supabase credentials read via `BuildConfig` (never hardcoded in source). Set these keys in the **AI Studio Secrets panel** (see `.env.example`):
+## Configuration
+Online sync, Google OAuth, community feed, notifications, and server lists use Supabase credentials read via `BuildConfig`. Provide these as environment variables or a local untracked `.env` file at the repository root:
 
 - `SUPABASE_URL`
 - `SUPABASE_KEY`
@@ -19,11 +21,18 @@ Online sync, Google OAuth, community feed, notifications, and server lists use S
 - `POLAR_CHECKOUT_URL` *(optional override)*
 - `POLAR_PORTAL_URL` *(optional override)*
 
-## Native Tunnel Core Note (No-Core Build)
-The imported repository (`ace_injector_v14_no_corhe`) does not include `libv2ray.aar` or native SSH/Hysteria2/SlowDNS execution binaries. This rewrite preserves the Android `VpnService` manifest plumbing, permission flow, session state machine, real `TrafficStats` sampling, and free-plan timer alerts inside `AceVpnService` (`app/src/main/java/com/aistudio/aceinjector/service/Services.kt`), ready for native tunnel binaries to be attached.
+If those values are unset, the Gradle build falls back to the defaults already declared in `app/build.gradle.kts`.
+
+Gemini AI Studio scaffolding (`metadata.json`, `.env.example`) and Supabase SQL files are not part of the Android project and are excluded from the app and APK.
+
+## Project layout
+The buildable Android project is the root Gradle module (`settings.gradle.kts` + `app/`). The historical import archive `ace_injector_v14_no_corhe.zip` is source material from the earlier v14 tree and is not packaged into the APK.
+
+Native tunnel libraries used by this v15 build live under `app/libs/` (`libv2ray-26.9.30-arm64-v8a.aar`) and `app/src/main/jniLibs/`.
 
 ## Build
 ```bash
 ./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 Requires JDK 21 and Android SDK 36.

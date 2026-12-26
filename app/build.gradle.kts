@@ -95,6 +95,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            excludes += listOf("**/*.sql", "**/metadata.json", "**/GEMINI.md")
         }
         resources {
             excludes += listOf(
@@ -104,7 +105,12 @@ android {
                 "META-INF/LICENSE.txt",
                 "META-INF/NOTICE",
                 "META-INF/NOTICE.txt",
-                "META-INF/INDEX.LIST"
+                "META-INF/INDEX.LIST",
+                "**/*.sql",
+                "**/metadata.json",
+                "**/.env",
+                "**/.env.*",
+                "**/GEMINI.md"
             )
         }
     }

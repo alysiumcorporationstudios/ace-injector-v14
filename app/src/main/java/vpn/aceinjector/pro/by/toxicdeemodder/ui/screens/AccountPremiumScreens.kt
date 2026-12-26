@@ -192,7 +192,7 @@ fun AccountScreen(
                                 if (state.supabaseConfigured) {
                                     "Opens Google OAuth via Custom Tabs and returns directly to ACE Injector Pro."
                                 } else {
-                                    "Set SUPABASE_URL and SUPABASE_KEY in AI Studio Secrets to enable cloud sign-in."
+                                    "Set SUPABASE_URL and SUPABASE_KEY to enable cloud sign-in."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
