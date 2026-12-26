@@ -368,11 +368,6 @@ object UnityAdsManager {
         }.getOrDefault(false)
         if (isPremium) return
 
-        val consentGranted = runCatching {
-            appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
-                .getBoolean("ad_consent_granted", false)
-        }.getOrDefault(lastConsentGranted)
-
         val safeDelay = delayMs.coerceAtLeast(0L)
         val runnable = Runnable {
             postConnectRefreshRef.set(null)
@@ -380,6 +375,10 @@ object UnityAdsManager {
                 com.nusantara.injector.account.AccountManager.isPremium(appCtx)
             }.getOrDefault(false)
             if (!stillPremium) {
+                val consentGranted = runCatching {
+                    appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+                        .getBoolean("ad_consent_granted", lastConsentGranted)
+                }.getOrDefault(lastConsentGranted)
                 ensureReady(appCtx, consentGranted, isPremium = false)
             }
         }

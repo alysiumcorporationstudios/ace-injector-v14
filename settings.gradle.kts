@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ACE Injector Pro"
+rootProject.name = "ACE Injector v15"
 include(":app")

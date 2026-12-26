@@ -12,10 +12,22 @@ val envProps = Properties().apply {
     }
 }
 
+fun normalizeSecret(raw: String?): String {
+    var value = raw?.trim().orEmpty()
+    if (value.length >= 2) {
+        val first = value.first()
+        val last = value.last()
+        if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+            value = value.substring(1, value.length - 1).trim()
+        }
+    }
+    return value
+}
+
 fun secretOrDefault(key: String, default: String = ""): String {
-    val fromEnv = System.getenv(key)?.trim()
-    if (!fromEnv.isNullOrEmpty()) return fromEnv
-    val fromFile = envProps.getProperty(key, "").trim().trim('"')
+    val fromEnv = normalizeSecret(System.getenv(key))
+    if (fromEnv.isNotEmpty()) return fromEnv
+    val fromFile = normalizeSecret(envProps.getProperty(key, ""))
     return fromFile.ifEmpty { default }
 }
 
@@ -42,9 +54,12 @@ android {
         val supabaseKey = secretOrDefault("SUPABASE_KEY", "sb_publishable_urIq5VDcwCsCPsJs33NzpQ_hf0nJT7x").replace("\"", "\\\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_KEY", "\"$supabaseKey\"")
-        buildConfigField("String", "ASPIRE_AI_URL", "\"https://deepimagix-self-trained2.hf.space/agent/stream\"")
-        buildConfigField("String", "POLAR_CHECKOUT_URL", "\"https://buy.polar.sh/polar_cl_SuVck63UilY9gF9GoJDhKGsfVFGRea4in5Khx3TclEf\"")
-        buildConfigField("String", "POLAR_PORTAL_URL", "\"https://polar.sh/alysium-corp-studio-za-inc/portal\"")
+        val aspireAiUrl = secretOrDefault("ASPIRE_AI_URL", "https://deepimagix-self-trained2.hf.space/agent/stream").replace("\"", "\\\"")
+        val polarCheckoutUrl = secretOrDefault("POLAR_CHECKOUT_URL", "https://buy.polar.sh/polar_cl_SuVck63UilY9gF9GoJDhKGsfVFGRea4in5Khx3TclEf").replace("\"", "\\\"")
+        val polarPortalUrl = secretOrDefault("POLAR_PORTAL_URL", "https://polar.sh/alysium-corp-studio-za-inc/portal").replace("\"", "\\\"")
+        buildConfigField("String", "ASPIRE_AI_URL", "\"$aspireAiUrl\"")
+        buildConfigField("String", "POLAR_CHECKOUT_URL", "\"$polarCheckoutUrl\"")
+        buildConfigField("String", "POLAR_PORTAL_URL", "\"$polarPortalUrl\"")
         buildConfigField("String", "UNITY_GAME_ID", "\"6143657\"")
         buildConfigField("String", "UNITY_BANNER_ID", "\"Banner_Android\"")
         buildConfigField("String", "UNITY_INTERSTITIAL_ID", "\"Interstitial_Android\"")
@@ -104,7 +119,11 @@ android {
                 "META-INF/LICENSE.txt",
                 "META-INF/NOTICE",
                 "META-INF/NOTICE.txt",
-                "META-INF/INDEX.LIST"
+                "META-INF/INDEX.LIST",
+                "**/*.sql",
+                "**/metadata.json",
+                "**/.env*",
+                "**/GEMINI.md"
             )
         }
     }

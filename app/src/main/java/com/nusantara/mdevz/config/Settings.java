@@ -310,9 +310,9 @@ public class Settings implements SettingsConstants {
         ? safeInt(mPrefsPrivate, SSH_SEND_BUFFER_KB, 16)
         : safeInt(mPrefs, SSH_SEND_BUFFER_KB, 16);
     if (isSpeedBoostEnabled()) {
-      return Math.max(configured, SPEED_BOOST_SEND_BUFFER_KB);
+      return Math.min(1024, Math.max(configured, SPEED_BOOST_SEND_BUFFER_KB));
     }
-    return Math.max(0, configured);
+    return Math.min(1024, Math.max(0, configured));
   }
 
   public int getEffectiveSshRecvBufferKb() {
@@ -320,9 +320,9 @@ public class Settings implements SettingsConstants {
         ? safeInt(mPrefsPrivate, SSH_RECV_BUFFER_KB, 32)
         : safeInt(mPrefs, SSH_RECV_BUFFER_KB, 32);
     if (isSpeedBoostEnabled()) {
-      return Math.max(configured, SPEED_BOOST_RECV_BUFFER_KB);
+      return Math.min(1024, Math.max(configured, SPEED_BOOST_RECV_BUFFER_KB));
     }
-    return Math.max(0, configured);
+    return Math.min(1024, Math.max(0, configured));
   }
 
   private static int safeInt(SharedPreferences sp, String key, int fallback) {

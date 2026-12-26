@@ -77,7 +77,6 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceGold
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceHeroSub
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceOnGold
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.LocalAceColors
-import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,7 +95,11 @@ private fun openExternalUrl(context: Context, url: String) {
 
 private fun buildPolarCheckout(email: String): String {
     val base = BuildConfig.POLAR_CHECKOUT_URL
-    return if (email.isBlank()) base else "$base?customer_email=${URLEncoder.encode(email, "UTF-8")}"
+    if (email.isBlank()) return base
+    return Uri.parse(base).buildUpon()
+        .appendQueryParameter("customer_email", email)
+        .build()
+        .toString()
 }
 
 @Composable
