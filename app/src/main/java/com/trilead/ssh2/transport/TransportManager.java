@@ -386,6 +386,10 @@ public class TransportManager
 			return;
 		int snd = preferredSendBufferBytes;
 		int rcv = preferredRecvBufferBytes;
+		if (snd > 1024 * 1024)
+			snd = 1024 * 1024;
+		if (rcv > 1024 * 1024)
+			rcv = 1024 * 1024;
 		if (snd > 0)
 		{
 			try

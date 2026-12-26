@@ -143,8 +143,85 @@ class SpeedBoostAndBannerRefreshTest {
 
     @Test
     fun `applySpeedBoost disabled leaves config unchanged`() {
-        val out = AceV2RayBridge.applySpeedBoost(sampleVlessConfig, false, SettingsConstants.MUX_MODE_OFF)
+        val out = AceV2RayBridge.applySpeedBoost(sampleVlessConfig, false, SettingsConstants.MUX_MODE_DEFAULT)
         assertEquals(sampleVlessConfig, out)
+    }
+
+    @Test
+    fun `global mux override applies even when speed boost is off`() {
+        val off = JSONObject(
+            AceV2RayBridge.applySpeedBoost(sampleVlessConfig, false, SettingsConstants.MUX_MODE_OFF)
+        ).getJSONArray("outbounds").getJSONObject(0).getJSONObject("mux")
+        assertFalse(off.optBoolean("enabled"))
+
+        val on = JSONObject(
+            AceV2RayBridge.applySpeedBoost(sampleVlessConfig, false, SettingsConstants.MUX_MODE_ON)
+        )
+        val mux = on.getJSONArray("outbounds").getJSONObject(0).getJSONObject("mux")
+        assertTrue(mux.optBoolean("enabled"))
+        assertEquals(8, mux.optInt("concurrency"))
+        val rules = on.optJSONObject("routing")?.optJSONArray("rules")
+        val quicCount = if (rules == null) 0 else (0 until rules.length()).count {
+            val r = rules.getJSONObject(it)
+            r.optString("network") == "udp" &&
+                r.optString("port") == "443" &&
+                r.optString("outboundTag") == "block"
+        }
+        assertEquals("MUX-only override must not inject the QUIC block rule", 0, quicCount)
+    }
+
+    @Test
+    fun `mux on does not override vision flow configs`() {
+        val vision = sampleVlessConfig.replace(
+            """"users": [{ "id": "11111111-1111-1111-1111-111111111111", "encryption": "none" }]""",
+            """"users": [{ "id": "11111111-1111-1111-1111-111111111111", "encryption": "none", "flow": "xtls-rprx-vision" }]"""
+        )
+        val boosted = JSONObject(
+            AceV2RayBridge.applySpeedBoost(vision, true, SettingsConstants.MUX_MODE_ON)
+        )
+        val mux = boosted.getJSONArray("outbounds").getJSONObject(0).getJSONObject("mux")
+        assertTrue(mux.optBoolean("enabled"))
+        assertEquals(4, mux.optInt("concurrency"))
+    }
+
+    @Test
+    fun `quic block rule is moved to the front when already present later`() {
+        val withLateRule = sampleVlessConfig.replace(
+            """"rules": [
+                  {
+                    "type": "field",
+                    "ip": ["geoip:private"],
+                    "outboundTag": "direct"
+                  }
+                ]""",
+            """"rules": [
+                  {
+                    "type": "field",
+                    "ip": ["geoip:private"],
+                    "outboundTag": "direct"
+                  },
+                  {
+                    "type": "field",
+                    "network": "udp",
+                    "port": "443",
+                    "outboundTag": "block"
+                  }
+                ]"""
+        )
+        val boosted = JSONObject(
+            AceV2RayBridge.applySpeedBoost(withLateRule, true, SettingsConstants.MUX_MODE_DEFAULT)
+        )
+        val rules = boosted.getJSONObject("routing").getJSONArray("rules")
+        assertEquals("udp", rules.getJSONObject(0).optString("network"))
+        assertEquals("443", rules.getJSONObject(0).optString("port"))
+        assertEquals("block", rules.getJSONObject(0).optString("outboundTag"))
+        val quicRuleCount = (0 until rules.length()).count {
+            val r = rules.getJSONObject(it)
+            r.optString("network") == "udp" &&
+                r.optString("port") == "443" &&
+                r.optString("outboundTag") == "block"
+        }
+        assertEquals(1, quicRuleCount)
     }
 
     @Test

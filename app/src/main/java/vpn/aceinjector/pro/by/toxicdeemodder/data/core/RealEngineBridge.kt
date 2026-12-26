@@ -97,10 +97,12 @@ object RealEngineBridge {
         pub.putBoolean(SettingsConstants.DNSFORWARD_KEY, s.dnsForward)
         if (s.dnsPrimary.isNotBlank()) {
             pub.putString(SettingsConstants.DNSRESOLVER_KEY1, s.dnsPrimary.trim())
+            priv.putString(SettingsConstants.DNSRESOLVER_KEY1, s.dnsPrimary.trim())
             pub.putString(SettingsConstants.DNSTYPE_KEY, SettingsConstants.DNS_CUSTOM_KEY)
         }
         if (s.dnsSecondary.isNotBlank()) {
             pub.putString(SettingsConstants.DNSRESOLVER_KEY2, s.dnsSecondary.trim())
+            priv.putString(SettingsConstants.DNSRESOLVER_KEY2, s.dnsSecondary.trim())
         }
 
         // Split tunneling (per-app proxy) — engine expects newline-separated String, not StringSet

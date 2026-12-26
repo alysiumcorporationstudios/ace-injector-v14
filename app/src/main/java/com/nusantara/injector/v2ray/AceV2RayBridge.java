@@ -369,15 +369,24 @@ public final class AceV2RayBridge {
             MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_PER_APP_PROXY_SET, set);
 
             // DNS choice (ACE): our resolvers -> upstream VPN DNS (pure IPs only).
-            String dns1 = prefs.getString("dnsResolver1", "");
-            String dns2 = prefs.getString("dnsResolver2", "");
+            // Compose writes DNS into default prefs; older/cloud paths may still
+            // keep a copy in SecurePreferences. Read both so Speed Boost fallback
+            // never overrides a user-configured resolver.
+            Settings aceSettings = new Settings(context);
+            SharedPreferences defaultPrefs = android.preference.PreferenceManager
+                    .getDefaultSharedPreferences(context);
+            String dns1 = firstConfiguredDns(
+                    prefs.getString(Settings.DNSRESOLVER_KEY1, ""),
+                    defaultPrefs.getString(Settings.DNSRESOLVER_KEY1, ""));
+            String dns2 = firstConfiguredDns(
+                    prefs.getString(Settings.DNSRESOLVER_KEY2, ""),
+                    defaultPrefs.getString(Settings.DNSRESOLVER_KEY2, ""));
             StringBuilder dns = new StringBuilder();
             if (isIp(dns1)) dns.append(dns1.trim());
             if (isIp(dns2)) {
                 if (dns.length() > 0) dns.append(',');
                 dns.append(dns2.trim());
             }
-            Settings aceSettings = new Settings(context);
             boolean speedBoost = aceSettings.isSpeedBoostEnabled();
             if (dns.length() > 0) {
                 MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_VPN_DNS, dns.toString());
@@ -385,15 +394,34 @@ public final class AceV2RayBridge {
                 MmkvManager.INSTANCE.encodeSettings(AppConfig.PREF_VPN_DNS, "1.1.1.1,8.8.8.8");
             }
 
-            // Mobile-optimized TUN MTU mirrored through MMKV so :daemon CoreVpnService
-            // immediately sees the right MTU across processes.
-            MmkvManager.INSTANCE.encodeSettings(
-                    AppConfig.PREF_VPN_MTU,
-                    String.valueOf(speedBoost ? Settings.SPEED_BOOST_MTU : AppConfig.VPN_MTU)
-            );
+            // Mobile-optimized TUN MTU mirrored through MMKV so CoreVpnService
+            // immediately sees the right MTU. Only force 1380 while Speed Boost
+            // is on; when it is turned off, restore the default only if we were
+            // the ones who previously wrote 1380.
+            if (speedBoost) {
+                MmkvManager.INSTANCE.encodeSettings(
+                        AppConfig.PREF_VPN_MTU,
+                        String.valueOf(Settings.SPEED_BOOST_MTU)
+                );
+            } else {
+                String currentMtu = MmkvManager.INSTANCE.decodeSettingsString(AppConfig.PREF_VPN_MTU);
+                if (currentMtu != null
+                        && String.valueOf(Settings.SPEED_BOOST_MTU).equals(currentMtu.trim())) {
+                    MmkvManager.INSTANCE.encodeSettings(
+                            AppConfig.PREF_VPN_MTU,
+                            String.valueOf(AppConfig.VPN_MTU)
+                    );
+                }
+            }
         } catch (Exception ignored) {
             // Seeding is best-effort; upstream defaults apply otherwise.
         }
+    }
+
+    private static String firstConfiguredDns(String primary, String fallback) {
+        if (primary != null && !primary.trim().isEmpty()) return primary.trim();
+        if (fallback != null && !fallback.trim().isEmpty()) return fallback.trim();
+        return "";
     }
 
     private static boolean isIp(String s) {
@@ -698,10 +726,15 @@ public final class AceV2RayBridge {
             Settings aceSettings = new Settings(context);
             boolean speedBoost = aceSettings.isSpeedBoostEnabled();
             String muxMode = aceSettings.getGlobalMuxMode();
-            if (speedBoost) {
-                applySpeedBoostToRoot(root, true, muxMode);
-                SkStatus.logInfo("Speed Boost (Turbo Mode): QUIC block, TCP Fast Open, MTU "
-                        + Settings.SPEED_BOOST_MTU + ", MUX=" + muxMode);
+            boolean muxOverride = !Settings.MUX_MODE_DEFAULT.equalsIgnoreCase(muxMode);
+            if (speedBoost || muxOverride) {
+                applySpeedBoostToRoot(root, speedBoost, muxMode);
+                if (speedBoost) {
+                    SkStatus.logInfo("Speed Boost (Turbo Mode): QUIC block, TCP Fast Open, MTU "
+                            + Settings.SPEED_BOOST_MTU + ", MUX=" + muxMode);
+                } else {
+                    SkStatus.logInfo("Global MUX override: " + muxMode);
+                }
             }
             return root.toString();
         } catch (Exception e) {
@@ -717,15 +750,23 @@ public final class AceV2RayBridge {
      *  2. Adds tcpFastOpen=true and tcpKeepAliveIdle=60 to streamSettings.sockopt on the primary
      *     proxy outbound without overwriting existing keys such as dialerProxy.
      *  3. Applies global MUX override ("off" -> enabled=false, "on" -> enabled=true/concurrency=8,
-     *     "default" -> leave config unchanged).
+     *     "default" -> leave config unchanged). MUX override is independent of Speed Boost.
+     *     Vision-flow outbounds keep their authored mux setting because mux is incompatible
+     *     with XTLS Vision.
      */
     public static String applySpeedBoost(String runtimeJson, boolean speedBoostEnabled, String globalMuxMode) {
-        if (!speedBoostEnabled || runtimeJson == null || runtimeJson.trim().isEmpty()) {
+        if (runtimeJson == null || runtimeJson.trim().isEmpty()) {
+            return runtimeJson;
+        }
+        String mode = globalMuxMode == null ? Settings.MUX_MODE_DEFAULT : globalMuxMode.trim();
+        boolean muxOverride = Settings.MUX_MODE_OFF.equalsIgnoreCase(mode)
+                || Settings.MUX_MODE_ON.equalsIgnoreCase(mode);
+        if (!speedBoostEnabled && !muxOverride) {
             return runtimeJson;
         }
         try {
             JSONObject root = new JSONObject(runtimeJson);
-            applySpeedBoostToRoot(root, true, globalMuxMode);
+            applySpeedBoostToRoot(root, speedBoostEnabled, mode);
             return root.toString();
         } catch (Exception e) {
             return runtimeJson;
@@ -734,107 +775,168 @@ public final class AceV2RayBridge {
 
     private static void applySpeedBoostToRoot(JSONObject root, boolean speedBoostEnabled, String globalMuxMode)
             throws org.json.JSONException {
-        if (!speedBoostEnabled || root == null) return;
+        if (root == null) return;
 
-        // 1. Ensure "block" blackhole outbound exists.
         org.json.JSONArray outbounds = root.optJSONArray("outbounds");
         if (outbounds == null) {
             outbounds = new org.json.JSONArray();
             root.put("outbounds", outbounds);
         }
-        boolean hasBlock = false;
-        JSONObject primaryProxy = null;
-        for (int i = 0; i < outbounds.length(); i++) {
-            JSONObject ob = outbounds.optJSONObject(i);
-            if (ob == null) continue;
-            if ("block".equalsIgnoreCase(ob.optString("tag", ""))) {
-                hasBlock = true;
-            }
-            if (primaryProxy == null) {
-                String proto = ob.optString("protocol", "");
-                if (proto.matches("(?i)vmess|vless|trojan|shadowsocks")) {
-                    primaryProxy = ob;
-                }
-            }
-        }
-        if (!hasBlock) {
-            JSONObject block = new JSONObject();
-            block.put("protocol", "blackhole");
-            block.put("tag", "block");
-            block.put("settings", new JSONObject().put("response", new JSONObject().put("type", "none")));
-            outbounds.put(block);
-        }
+        JSONObject primaryProxy = findPrimaryProxy(outbounds);
 
-        // Prepend UDP/443 QUIC block routing rule (idempotent).
-        JSONObject routing = root.optJSONObject("routing");
-        if (routing == null) {
-            routing = new JSONObject();
-            root.put("routing", routing);
-        }
-        org.json.JSONArray existingRules = routing.optJSONArray("rules");
-        boolean hasQuicRule = false;
-        if (existingRules != null) {
-            for (int i = 0; i < existingRules.length(); i++) {
-                JSONObject r = existingRules.optJSONObject(i);
-                if (r == null) continue;
-                if ("udp".equalsIgnoreCase(r.optString("network", ""))
-                        && "443".equals(r.optString("port", "").trim())
-                        && "block".equalsIgnoreCase(r.optString("outboundTag", ""))) {
-                    hasQuicRule = true;
+        if (speedBoostEnabled) {
+            // 1. Ensure "block" blackhole outbound exists.
+            boolean hasBlock = false;
+            for (int i = 0; i < outbounds.length(); i++) {
+                JSONObject ob = outbounds.optJSONObject(i);
+                if (ob == null) continue;
+                if ("block".equalsIgnoreCase(ob.optString("tag", ""))) {
+                    hasBlock = true;
+                    if (!"blackhole".equalsIgnoreCase(ob.optString("protocol", ""))) {
+                        ob.put("protocol", "blackhole");
+                    }
                     break;
                 }
             }
-        }
-        if (!hasQuicRule) {
-            JSONObject quicRule = new JSONObject();
-            quicRule.put("type", "field");
-            quicRule.put("network", "udp");
-            quicRule.put("port", "443");
-            quicRule.put("outboundTag", "block");
-            org.json.JSONArray newRules = new org.json.JSONArray();
-            newRules.put(quicRule);
+            if (!hasBlock) {
+                JSONObject block = new JSONObject();
+                block.put("protocol", "blackhole");
+                block.put("tag", "block");
+                block.put("settings", new JSONObject().put("response", new JSONObject().put("type", "none")));
+                outbounds.put(block);
+            }
+
+            // Prepend UDP/443 QUIC block routing rule (idempotent, always first).
+            JSONObject routing = root.optJSONObject("routing");
+            if (routing == null) {
+                routing = new JSONObject();
+                root.put("routing", routing);
+            }
+            org.json.JSONArray existingRules = routing.optJSONArray("rules");
+            JSONObject quicRule = null;
+            org.json.JSONArray remaining = new org.json.JSONArray();
             if (existingRules != null) {
                 for (int i = 0; i < existingRules.length(); i++) {
-                    newRules.put(existingRules.get(i));
+                    JSONObject r = existingRules.optJSONObject(i);
+                    if (r != null && isQuicBlockRule(r)) {
+                        if (quicRule == null) quicRule = r;
+                        continue;
+                    }
+                    remaining.put(existingRules.get(i));
                 }
+            }
+            if (quicRule == null) {
+                quicRule = new JSONObject();
+                quicRule.put("type", "field");
+                quicRule.put("network", "udp");
+                quicRule.put("port", "443");
+                quicRule.put("outboundTag", "block");
+            }
+            org.json.JSONArray newRules = new org.json.JSONArray();
+            newRules.put(quicRule);
+            for (int i = 0; i < remaining.length(); i++) {
+                newRules.put(remaining.get(i));
             }
             routing.put("rules", newRules);
+
+            if (primaryProxy != null) {
+                // 2. TCP sockopt tuning (preserve existing fields like dialerProxy).
+                JSONObject stream = primaryProxy.optJSONObject("streamSettings");
+                if (stream == null) {
+                    stream = new JSONObject();
+                    primaryProxy.put("streamSettings", stream);
+                }
+                JSONObject sockopt = stream.optJSONObject("sockopt");
+                if (sockopt == null) {
+                    sockopt = new JSONObject();
+                    stream.put("sockopt", sockopt);
+                }
+                sockopt.put("tcpFastOpen", true);
+                sockopt.put("tcpKeepAliveIdle", 60);
+            }
         }
 
+        // 3. Global MUX override applies even when Speed Boost is off.
         if (primaryProxy != null) {
-            // 2. TCP sockopt tuning (preserve existing fields like dialerProxy).
-            JSONObject stream = primaryProxy.optJSONObject("streamSettings");
-            if (stream == null) {
-                stream = new JSONObject();
-                primaryProxy.put("streamSettings", stream);
-            }
-            JSONObject sockopt = stream.optJSONObject("sockopt");
-            if (sockopt == null) {
-                sockopt = new JSONObject();
-                stream.put("sockopt", sockopt);
-            }
-            sockopt.put("tcpFastOpen", true);
-            sockopt.put("tcpKeepAliveIdle", 60);
+            applyMuxOverride(primaryProxy, globalMuxMode);
+        }
+    }
 
-            // 3. Global MUX override.
-            String mode = globalMuxMode == null ? Settings.MUX_MODE_DEFAULT : globalMuxMode.trim();
-            if (Settings.MUX_MODE_OFF.equalsIgnoreCase(mode)) {
-                JSONObject mux = primaryProxy.optJSONObject("mux");
-                if (mux == null) {
-                    mux = new JSONObject();
-                    primaryProxy.put("mux", mux);
-                }
-                mux.put("enabled", false);
-            } else if (Settings.MUX_MODE_ON.equalsIgnoreCase(mode)) {
-                JSONObject mux = primaryProxy.optJSONObject("mux");
-                if (mux == null) {
-                    mux = new JSONObject();
-                    primaryProxy.put("mux", mux);
-                }
-                mux.put("enabled", true);
-                mux.put("concurrency", 8);
+    private static JSONObject findPrimaryProxy(org.json.JSONArray outbounds) {
+        if (outbounds == null) return null;
+        for (int i = 0; i < outbounds.length(); i++) {
+            JSONObject ob = outbounds.optJSONObject(i);
+            if (ob == null) continue;
+            String proto = ob.optString("protocol", "");
+            if (proto.matches("(?i)vmess|vless|trojan|shadowsocks")) {
+                return ob;
             }
         }
+        return null;
+    }
+
+    private static boolean isQuicBlockRule(JSONObject rule) {
+        if (rule == null) return false;
+        if (!"udp".equalsIgnoreCase(rule.optString("network", ""))) return false;
+        if (!"block".equalsIgnoreCase(rule.optString("outboundTag", ""))) return false;
+        String port = rule.optString("port", "").trim();
+        return "443".equals(port);
+    }
+
+    private static void applyMuxOverride(JSONObject primaryProxy, String globalMuxMode)
+            throws org.json.JSONException {
+        String mode = globalMuxMode == null ? Settings.MUX_MODE_DEFAULT : globalMuxMode.trim();
+        if (Settings.MUX_MODE_OFF.equalsIgnoreCase(mode)) {
+            JSONObject mux = primaryProxy.optJSONObject("mux");
+            if (mux == null) {
+                mux = new JSONObject();
+                primaryProxy.put("mux", mux);
+            }
+            mux.put("enabled", false);
+        } else if (Settings.MUX_MODE_ON.equalsIgnoreCase(mode)) {
+            if (hasVisionFlow(primaryProxy)) {
+                // XTLS Vision is incompatible with mux; keep the authored setting.
+                return;
+            }
+            JSONObject mux = primaryProxy.optJSONObject("mux");
+            if (mux == null) {
+                mux = new JSONObject();
+                primaryProxy.put("mux", mux);
+            }
+            mux.put("enabled", true);
+            mux.put("concurrency", 8);
+        }
+    }
+
+    private static boolean hasVisionFlow(JSONObject outbound) {
+        if (outbound == null) return false;
+        JSONObject settings = outbound.optJSONObject("settings");
+        if (settings == null) return false;
+        org.json.JSONArray vnext = settings.optJSONArray("vnext");
+        if (vnext != null) {
+            for (int i = 0; i < vnext.length(); i++) {
+                JSONObject server = vnext.optJSONObject(i);
+                if (server == null) continue;
+                org.json.JSONArray users = server.optJSONArray("users");
+                if (users == null) continue;
+                for (int u = 0; u < users.length(); u++) {
+                    JSONObject user = users.optJSONObject(u);
+                    if (user != null && user.optString("flow", "").toLowerCase().contains("vision")) {
+                        return true;
+                    }
+                }
+            }
+        }
+        org.json.JSONArray servers = settings.optJSONArray("servers");
+        if (servers != null) {
+            for (int i = 0; i < servers.length(); i++) {
+                JSONObject server = servers.optJSONObject(i);
+                if (server != null && server.optString("flow", "").toLowerCase().contains("vision")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void schedulePostConnectAdRefresh() {

@@ -1,0 +1,26 @@
+# Gradle / Android build output
+.gradle/
+**/build/
+local.properties
+captures/
+.cxx/
+*.apk
+*.ap_
+*.aab
+
+# Local signing material (generated during build if missing)
+debug.keystore
+*.jks
+*.keystore
+
+# Local environment overrides
+.env
+.env.*
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# OS / editor
+*~

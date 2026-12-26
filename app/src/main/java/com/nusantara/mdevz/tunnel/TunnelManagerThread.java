@@ -577,6 +577,16 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
 
       // delay sleep
 
+      // Apply SSH/proxy socket buffers before any outbound socket is opened.
+      int sendKb = clampSshBufferKb(mConfig.getEffectiveSshSendBufferKb());
+      int recvKb = clampSshBufferKb(mConfig.getEffectiveSshRecvBufferKb());
+      com.trilead.ssh2.transport.TransportManager.preferredSendBufferBytes = sendKb * 1024;
+      com.trilead.ssh2.transport.TransportManager.preferredRecvBufferBytes = recvKb * 1024;
+      if (mConfig.isSpeedBoostEnabled()) {
+        SkStatus.logInfo("Speed Boost (Turbo Mode): SSH socket buffers "
+            + sendKb + " KB send / " + recvKb + " KB recv");
+      }
+
       // proxy
       addProxy(prefs.getBoolean(Settings.CONFIG_PROTEGER_KEY, false),
           prefs.getInt(Settings.TUNNELTYPE_KEY, Settings.bTUNNEL_TYPE_SSH_DIRECT),
@@ -605,14 +615,6 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
       // NEW: Slow Network Mode toggle (extended timeouts)
       if (mConfig.isSlowNetworkMode()) {
         SkStatus.logWarning("<strong><font color='#9abeba'>Slow Network Mode : ON</font></strong>");
-      }
-      int sendKb = mConfig.getEffectiveSshSendBufferKb();
-      int recvKb = mConfig.getEffectiveSshRecvBufferKb();
-      com.trilead.ssh2.transport.TransportManager.preferredSendBufferBytes = sendKb * 1024;
-      com.trilead.ssh2.transport.TransportManager.preferredRecvBufferBytes = recvKb * 1024;
-      if (mConfig.isSpeedBoostEnabled()) {
-        SkStatus.logInfo("Speed Boost (Turbo Mode): SSH socket buffers "
-            + sendKb + " KB send / " + recvKb + " KB recv");
       }
       int connectTimeout = mConfig.isSlowNetworkMode() ? 10 * 1000 : 3 * 1000;
       int kexTimeout = mConfig.isSlowNetworkMode() ? 15 * 1000 : 4 * 1000;
@@ -1316,6 +1318,11 @@ public class TunnelManagerThread implements Runnable, ConnectionMonitor, Interac
 
     // Parando Broadcast
     LocalBroadcastManager.getInstance(mContext).unregisterReceiver(m_vpnTunnelBroadcastReceiver);
+  }
+
+  private static int clampSshBufferKb(int kb) {
+    if (kb <= 0) return 0;
+    return Math.min(kb, 1024);
   }
 
   // private Thread mThreadLocation;

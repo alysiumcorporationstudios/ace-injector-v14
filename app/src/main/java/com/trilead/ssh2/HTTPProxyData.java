@@ -99,6 +99,7 @@ public class HTTPProxyData implements ProxyData
 	@Override
 	public Socket openConnection(String hostname, int port, int connectTimeout,int readTimeout) throws IOException {
 		sock = new Socket();
+		TransportManager.applySocketBufferTuning(sock);
 		
 		InetAddress addr = TransportManager.createInetAddress(proxyHost);
 		sock.connect(new InetSocketAddress(addr, proxyPort), connectTimeout);
