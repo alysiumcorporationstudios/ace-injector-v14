@@ -235,9 +235,11 @@ fun AceInlineBannerCard(
     LaunchedEffect(adState.bannerRefreshTick) {
         if (adState.bannerRefreshTick > lastRefreshTickRef[0]) {
             lastRefreshTickRef[0] = adState.bannerRefreshTick
-            if (!loaded && !loadingStartIoRef[0] && !loadingUnityRef[0]) {
-                loadStartIoPrimary()
-            }
+            loaded = false
+            showingFallback = false
+            loadingStartIoRef[0] = false
+            loadingUnityRef[0] = false
+            loadStartIoPrimary()
         }
     }
 
@@ -318,9 +320,13 @@ fun AceInlineBannerCard(
             mainHandler.removeCallbacks(startIoTimeout)
             runCatching { startIoBanner?.setBannerListener(null) }
             runCatching { startIoBanner?.hideBanner() }
+            startIoBanner?.let { banner ->
+                (banner.parent as? android.view.ViewGroup)?.removeView(banner)
+            }
             unityBannerRef[0]?.let { bv ->
                 runCatching { bv.listener = null }
                 runCatching { bv.destroy() }
+                (bv.parent as? android.view.ViewGroup)?.removeView(bv)
             }
             unityBannerRef[0] = null
             containerRef[0] = null

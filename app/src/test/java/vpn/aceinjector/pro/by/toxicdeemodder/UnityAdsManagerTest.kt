@@ -186,6 +186,9 @@ class UnityAdsManagerTest {
         assertEquals("startio", UnityAdsManager.state.value.activeNetwork)
         assertEquals(1, fake.startIoInterstitialLoadCalls)
         assertEquals(0, fake.unityInterstitialLoadCalls)
+
+        UnityAdsManager.initialize(context, consentGranted = true)
+        assertEquals(1, fake.startIoInitCalls)
     }
 
     @Test

@@ -36,6 +36,18 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AceInjector">
 
+        <!-- Start.io 6.0.0 removed StartAppAd.disableSplash(); this is the SDK flag. -->
+        <meta-data
+            android:name="com.startapp.sdk.SPLASH_ENABLED"
+            android:value="false" />
+
+        <!-- Code initialization is used; prevent the SDK ContentProvider from auto-init. -->
+        <provider
+            android:name="com.startapp.sdk.adsbase.StartAppInitProvider"
+            android:authorities="${applicationId}.startappinitprovider"
+            android:exported="false"
+            tools:node="remove" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
