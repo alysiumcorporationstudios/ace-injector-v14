@@ -6,6 +6,13 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import com.nusantara.injector.account.AccountManager
+import com.startapp.sdk.adsbase.Ad
+import com.startapp.sdk.adsbase.StartAppAd
+import com.startapp.sdk.adsbase.StartAppSDK
+import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener
+import com.startapp.sdk.adsbase.adlisteners.AdEventListener
+import com.startapp.sdk.adsbase.adlisteners.VideoListener
 import com.unity3d.ads.IUnityAdsInitializationListener
 import com.unity3d.ads.IUnityAdsLoadListener
 import com.unity3d.ads.IUnityAdsShowListener
@@ -18,10 +25,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicReference
 
 data class AdRuntimeState(
     val initialized: Boolean = false,
     val initializing: Boolean = false,
+    val startIoInitialized: Boolean = false,
+    val unityFallbackInitialized: Boolean = false,
     val rewardedReady: Boolean = false,
     val rewardedLoading: Boolean = false,
     val rewardedShowing: Boolean = false,
@@ -32,69 +42,393 @@ data class AdRuntimeState(
     val interstitialRetryCount: Int = 0,
     val initRetryCount: Int = 0,
     val bannerRefreshTick: Int = 0,
+    val activeNetwork: String = "startio",
     val lastMessage: String? = null
 )
 
-/**
- * Abstraction over the Unity Ads SDK so lifecycle, timeout, retry, cooldown,
- * and pending-show logic can be unit tested deterministically via Robolectric.
- */
-internal interface AdsSdkBackend {
-    fun isInitialized(): Boolean
-    fun applyPrivacyConsent(context: Context, granted: Boolean)
-    fun initialize(
-        context: Context,
-        gameId: String,
-        testMode: Boolean,
-        listener: IUnityAdsInitializationListener
-    )
-    fun load(placementId: String, listener: IUnityAdsLoadListener)
-    fun show(
-        activity: Activity,
-        placementId: String,
-        options: UnityAdsShowOptions,
-        listener: IUnityAdsShowListener
-    )
+internal interface NetworkInitCallback {
+    fun onInitSuccess()
+    fun onInitFailed(errorMessage: String)
 }
 
-private object RealUnityAdsBackend : AdsSdkBackend {
-    override fun isInitialized(): Boolean = runCatching { UnityAds.isInitialized }.getOrDefault(false)
+internal interface NetworkAdCallback {
+    fun onAdLoaded()
+    fun onAdLoadFailed(errorMessage: String)
+    fun onAdDisplayed()
+    fun onAdDisplayFailed(errorMessage: String)
+    fun onAdClicked()
+    fun onAdClosed()
+    fun onAdRewarded() = Unit
+}
+
+/**
+ * Abstraction over Start.io (primary) and standalone Unity Ads (fallback) so init,
+ * consent, premium gating, fallback routing, retry caps, cooldowns, and post-connect
+ * refresh can be unit-tested deterministically via Robolectric.
+ */
+internal interface AdsSdkBackend {
+    fun applyPrivacyConsent(context: Context, granted: Boolean)
+
+    // Primary: Start.io
+    fun initStartIo(context: Context, appId: String, testAds: Boolean, callback: NetworkInitCallback)
+    fun loadStartIoInterstitial(context: Context, callback: NetworkAdCallback)
+    fun isStartIoInterstitialReady(): Boolean
+    fun showStartIoInterstitial(activity: Activity, callback: NetworkAdCallback)
+    fun clearStartIoInterstitial()
+    fun loadStartIoRewarded(context: Context, callback: NetworkAdCallback)
+    fun isStartIoRewardedReady(): Boolean
+    fun showStartIoRewarded(activity: Activity, callback: NetworkAdCallback)
+    fun clearStartIoRewarded()
+
+    // Fallback: standalone Unity Ads
+    fun initUnityFallback(context: Context, gameId: String, testMode: Boolean, callback: NetworkInitCallback)
+    fun isUnityFallbackInitialized(): Boolean
+    fun loadUnityInterstitial(placementId: String, callback: NetworkAdCallback)
+    fun isUnityInterstitialReady(): Boolean
+    fun showUnityInterstitial(activity: Activity, placementId: String, callback: NetworkAdCallback)
+    fun loadUnityRewarded(placementId: String, callback: NetworkAdCallback)
+    fun isUnityRewardedReady(): Boolean
+    fun showUnityRewarded(activity: Activity, placementId: String, callback: NetworkAdCallback)
+
+    fun reset() = Unit
+}
+
+private object RealStartIoWithUnityFallbackBackend : AdsSdkBackend {
+    private var startIoInterstitial: StartAppAd? = null
+    private var startIoInterstitialReady: Boolean = false
+    private var startIoRewarded: StartAppAd? = null
+    private var startIoRewardedReady: Boolean = false
+    private var unityInterstitialReady: Boolean = false
+    private var unityRewardedReady: Boolean = false
 
     override fun applyPrivacyConsent(context: Context, granted: Boolean) {
         val appCtx = context.applicationContext
         runCatching {
+            StartAppSDK.setUserConsent(appCtx, "pas", System.currentTimeMillis(), granted)
+        }.onFailure {
+            Log.w("AceAds", "Start.io setUserConsent failed: ${it.message}")
+        }
+        runCatching {
             val gdpr = MetaData(appCtx)
             gdpr.set("gdpr.consent", granted)
             gdpr.commit()
-        }.onFailure { Log.w("AceUnityAds", "GDPR metadata commit failed: ${it.message}") }
-
+        }.onFailure { Log.w("AceAds", "Unity GDPR metadata commit failed: ${it.message}") }
         runCatching {
             val privacy = MetaData(appCtx)
             privacy.set("privacy.consent", granted)
             privacy.commit()
-        }.onFailure { Log.w("AceUnityAds", "Privacy metadata commit failed: ${it.message}") }
+        }.onFailure { Log.w("AceAds", "Unity privacy metadata commit failed: ${it.message}") }
     }
 
-    override fun initialize(
+    override fun initStartIo(
+        context: Context,
+        appId: String,
+        testAds: Boolean,
+        callback: NetworkInitCallback
+    ) {
+        val appCtx = context.applicationContext
+        StartAppSDK.setTestAdsEnabled(testAds)
+        // Start.io SDK 6.0.0 removed splash and return ads entirely; also disable auto interstitials.
+        StartAppAd.disableAutoInterstitial()
+        StartAppSDK.initParams(appCtx, appId)
+            .setCallback {
+                callback.onInitSuccess()
+            }
+            .init()
+    }
+
+    override fun loadStartIoInterstitial(context: Context, callback: NetworkAdCallback) {
+        startIoInterstitialReady = false
+        val ad = StartAppAd(context.applicationContext)
+        startIoInterstitial = ad
+        ad.loadAd(object : AdEventListener {
+            override fun onReceiveAd(ad: Ad) {
+                startIoInterstitialReady = true
+                callback.onAdLoaded()
+            }
+
+            override fun onFailedToReceiveAd(ad: Ad?) {
+                startIoInterstitialReady = false
+                startIoInterstitial = null
+                callback.onAdLoadFailed(ad?.errorMessage ?: "Start.io interstitial no fill")
+            }
+        })
+    }
+
+    override fun isStartIoInterstitialReady(): Boolean =
+        startIoInterstitial != null && startIoInterstitialReady
+
+    override fun showStartIoInterstitial(activity: Activity, callback: NetworkAdCallback) {
+        val ad = startIoInterstitial
+        if (ad == null || !startIoInterstitialReady) {
+            callback.onAdDisplayFailed("Start.io interstitial not ready")
+            return
+        }
+        startIoInterstitialReady = false
+        val shown = ad.showAd(object : AdDisplayListener {
+            override fun adHidden(ad: Ad?) {
+                startIoInterstitial = null
+                callback.onAdClosed()
+            }
+
+            override fun adDisplayed(ad: Ad?) {
+                callback.onAdDisplayed()
+            }
+
+            override fun adClicked(ad: Ad?) {
+                callback.onAdClicked()
+            }
+
+            override fun adNotDisplayed(ad: Ad?) {
+                startIoInterstitial = null
+                callback.onAdDisplayFailed(ad?.errorMessage ?: "Start.io interstitial not displayed")
+            }
+        })
+        if (!shown) {
+            startIoInterstitial = null
+            callback.onAdDisplayFailed("Start.io interstitial could not be shown")
+        }
+    }
+
+    override fun clearStartIoInterstitial() {
+        startIoInterstitial = null
+        startIoInterstitialReady = false
+    }
+
+    override fun loadStartIoRewarded(context: Context, callback: NetworkAdCallback) {
+        startIoRewardedReady = false
+        val ad = StartAppAd(context.applicationContext)
+        startIoRewarded = ad
+        ad.loadAd(
+            StartAppAd.AdMode.REWARDED_VIDEO,
+            object : AdEventListener {
+                override fun onReceiveAd(ad: Ad) {
+                    startIoRewardedReady = true
+                    callback.onAdLoaded()
+                }
+
+                override fun onFailedToReceiveAd(ad: Ad?) {
+                    startIoRewardedReady = false
+                    startIoRewarded = null
+                    callback.onAdLoadFailed(ad?.errorMessage ?: "Start.io rewarded video no fill")
+                }
+            }
+        )
+    }
+
+    override fun isStartIoRewardedReady(): Boolean =
+        startIoRewarded != null && startIoRewardedReady
+
+    override fun showStartIoRewarded(activity: Activity, callback: NetworkAdCallback) {
+        val ad = startIoRewarded
+        if (ad == null || !startIoRewardedReady) {
+            callback.onAdDisplayFailed("Start.io rewarded video not ready")
+            return
+        }
+        startIoRewardedReady = false
+        ad.setVideoListener(object : VideoListener {
+            override fun onVideoCompleted() {
+                callback.onAdRewarded()
+            }
+        })
+        val shown = ad.showAd(object : AdDisplayListener {
+            override fun adHidden(ad: Ad?) {
+                startIoRewarded = null
+                callback.onAdClosed()
+            }
+
+            override fun adDisplayed(ad: Ad?) {
+                callback.onAdDisplayed()
+            }
+
+            override fun adClicked(ad: Ad?) {
+                callback.onAdClicked()
+            }
+
+            override fun adNotDisplayed(ad: Ad?) {
+                startIoRewarded = null
+                callback.onAdDisplayFailed(ad?.errorMessage ?: "Start.io rewarded video not displayed")
+            }
+        })
+        if (!shown) {
+            startIoRewarded = null
+            callback.onAdDisplayFailed("Start.io rewarded video could not be shown")
+        }
+    }
+
+    override fun clearStartIoRewarded() {
+        startIoRewarded = null
+        startIoRewardedReady = false
+    }
+
+    override fun initUnityFallback(
         context: Context,
         gameId: String,
         testMode: Boolean,
-        listener: IUnityAdsInitializationListener
+        callback: NetworkInitCallback
     ) {
-        UnityAds.initialize(context.applicationContext, gameId, testMode, listener)
+        UnityAds.initialize(
+            context.applicationContext,
+            gameId,
+            testMode,
+            object : IUnityAdsInitializationListener {
+                override fun onInitializationComplete() {
+                    callback.onInitSuccess()
+                }
+
+                override fun onInitializationFailed(
+                    error: UnityAds.UnityAdsInitializationError?,
+                    message: String?
+                ) {
+                    callback.onInitFailed(message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Unity fallback init failed")
+                }
+            }
+        )
     }
 
-    override fun load(placementId: String, listener: IUnityAdsLoadListener) {
-        UnityAds.load(placementId, listener)
+    override fun isUnityFallbackInitialized(): Boolean =
+        runCatching { UnityAds.isInitialized }.getOrDefault(false)
+
+    override fun loadUnityInterstitial(placementId: String, callback: NetworkAdCallback) {
+        unityInterstitialReady = false
+        UnityAds.load(
+            placementId,
+            object : IUnityAdsLoadListener {
+                override fun onUnityAdsAdLoaded(placementId: String?) {
+                    unityInterstitialReady = true
+                    callback.onAdLoaded()
+                }
+
+                override fun onUnityAdsFailedToLoad(
+                    placementId: String?,
+                    error: UnityAds.UnityAdsLoadError?,
+                    message: String?
+                ) {
+                    unityInterstitialReady = false
+                    callback.onAdLoadFailed(message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Unity interstitial no fill")
+                }
+            }
+        )
     }
 
-    override fun show(
+    override fun isUnityInterstitialReady(): Boolean = unityInterstitialReady
+
+    override fun showUnityInterstitial(
         activity: Activity,
         placementId: String,
-        options: UnityAdsShowOptions,
-        listener: IUnityAdsShowListener
+        callback: NetworkAdCallback
     ) {
-        UnityAds.show(activity, placementId, options, listener)
+        if (!unityInterstitialReady) {
+            callback.onAdDisplayFailed("Unity interstitial not ready")
+            return
+        }
+        unityInterstitialReady = false
+        UnityAds.show(
+            activity,
+            placementId,
+            UnityAdsShowOptions(),
+            object : IUnityAdsShowListener {
+                override fun onUnityAdsShowFailure(
+                    placementId: String?,
+                    error: UnityAds.UnityAdsShowError?,
+                    message: String?
+                ) {
+                    callback.onAdDisplayFailed(message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Unity interstitial show failed")
+                }
+
+                override fun onUnityAdsShowStart(placementId: String?) {
+                    callback.onAdDisplayed()
+                }
+
+                override fun onUnityAdsShowClick(placementId: String?) {
+                    callback.onAdClicked()
+                }
+
+                override fun onUnityAdsShowComplete(
+                    placementId: String?,
+                    state: UnityAds.UnityAdsShowCompletionState?
+                ) {
+                    callback.onAdClosed()
+                }
+            }
+        )
+    }
+
+    override fun loadUnityRewarded(placementId: String, callback: NetworkAdCallback) {
+        unityRewardedReady = false
+        UnityAds.load(
+            placementId,
+            object : IUnityAdsLoadListener {
+                override fun onUnityAdsAdLoaded(placementId: String?) {
+                    unityRewardedReady = true
+                    callback.onAdLoaded()
+                }
+
+                override fun onUnityAdsFailedToLoad(
+                    placementId: String?,
+                    error: UnityAds.UnityAdsLoadError?,
+                    message: String?
+                ) {
+                    unityRewardedReady = false
+                    callback.onAdLoadFailed(message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Unity rewarded no fill")
+                }
+            }
+        )
+    }
+
+    override fun isUnityRewardedReady(): Boolean = unityRewardedReady
+
+    override fun showUnityRewarded(
+        activity: Activity,
+        placementId: String,
+        callback: NetworkAdCallback
+    ) {
+        if (!unityRewardedReady) {
+            callback.onAdDisplayFailed("Unity rewarded not ready")
+            return
+        }
+        unityRewardedReady = false
+        UnityAds.show(
+            activity,
+            placementId,
+            UnityAdsShowOptions(),
+            object : IUnityAdsShowListener {
+                override fun onUnityAdsShowFailure(
+                    placementId: String?,
+                    error: UnityAds.UnityAdsShowError?,
+                    message: String?
+                ) {
+                    callback.onAdDisplayFailed(message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Unity rewarded show failed")
+                }
+
+                override fun onUnityAdsShowStart(placementId: String?) {
+                    callback.onAdDisplayed()
+                }
+
+                override fun onUnityAdsShowClick(placementId: String?) {
+                    callback.onAdClicked()
+                }
+
+                override fun onUnityAdsShowComplete(
+                    placementId: String?,
+                    state: UnityAds.UnityAdsShowCompletionState?
+                ) {
+                    if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
+                        callback.onAdRewarded()
+                    }
+                    callback.onAdClosed()
+                }
+            }
+        )
+    }
+
+    override fun reset() {
+        startIoInterstitial = null
+        startIoInterstitialReady = false
+        startIoRewarded = null
+        startIoRewardedReady = false
+        unityInterstitialReady = false
+        unityRewardedReady = false
     }
 }
 
@@ -106,33 +440,42 @@ private data class PendingRewardedRequest(
     val requestedAtMs: Long
 )
 
+private enum class LoadedSource {
+    NONE,
+    STARTIO,
+    UNITY_FALLBACK
+}
+
 /**
- * Hardened Unity Ads lifecycle manager for ACE Injector Pro:
- * - Watchdog timeouts on init (15s) and ad loads (18s) so ads never hang forever
- * - Automatic exponential backoff retries (5s -> 15s -> 30s)
- * - Auto-recovery on app resume / network reconnection
- * - Stuck "showing" guard (>90s)
- * - Pending rewarded request auto-play once the ad finishes loading
- * - Interstitial cooldown (90s) so users aren't spammed
+ * Primary Start.io Ad Manager with standalone Unity Ads fallback:
+ * - Start.io initialized once at startup with return ads disabled, splash disabled,
+ *   and test ads tied strictly to BuildConfig.DEBUG
+ * - Interstitial: single StartAppAd instance, cleared/replaced after show, 90s cooldown,
+ *   at most 1 retry after 30s, foreground-only preload, Unity Ads fallback if Start.io isn't ready
+ * - Rewarded Video: Start.io REWARDED_VIDEO with VideoListener granting reward strictly on completion,
+ *   Unity Ads fallback on load failure, auto-plays queued request once loaded
+ * - Banner: debounced 2.8s post-connect refresh (Start.io primary, Unity Ads fallback in AdComponents)
+ * - Premium accounts stay 100% ad-free everywhere
  */
 object UnityAdsManager {
-    private const val TAG = "AceUnityAds"
-    const val GAME_ID: String = BuildConfig.UNITY_GAME_ID
-    const val BANNER_PLACEMENT_ID: String = BuildConfig.UNITY_BANNER_ID
-    const val INTERSTITIAL_PLACEMENT_ID: String = BuildConfig.UNITY_INTERSTITIAL_ID
-    const val REWARDED_PLACEMENT_ID: String = BuildConfig.UNITY_REWARDED_ID
-    const val TEST_MODE: Boolean = BuildConfig.UNITY_TEST_MODE
+    private const val TAG = "AceAds"
+    const val STARTIO_APP_ID: String = BuildConfig.STARTIO_APP_ID
+    const val UNITY_GAME_ID: String = BuildConfig.UNITY_GAME_ID
+    const val UNITY_BANNER_PLACEMENT_ID: String = BuildConfig.UNITY_BANNER_ID
+    const val UNITY_INTERSTITIAL_PLACEMENT_ID: String = BuildConfig.UNITY_INTERSTITIAL_ID
+    const val UNITY_REWARDED_PLACEMENT_ID: String = BuildConfig.UNITY_REWARDED_ID
+    const val UNITY_TEST_MODE: Boolean = BuildConfig.UNITY_TEST_MODE
 
     internal const val INTERSTITIAL_COOLDOWN_MS = 90_000L
     internal const val INIT_TIMEOUT_MS = 15_000L
     internal const val LOAD_TIMEOUT_MS = 18_000L
     internal const val SHOW_STUCK_TIMEOUT_MS = 90_000L
-    internal const val PENDING_REWARD_TTL_MS = 20_000L
-    internal const val MAX_AUTO_RETRIES = 4
-    internal const val POST_CONNECT_REFRESH_DELAY_MS = 1_500L
-    private val BACKOFF_MS = longArrayOf(5_000L, 12_000L, 25_000L, 45_000L)
+    internal const val PENDING_REWARD_TTL_MS = 25_000L
+    internal const val MAX_AUTO_RETRIES = 1
+    internal const val RETRY_DELAY_MS = 30_000L
+    internal const val POST_CONNECT_REFRESH_DELAY_MS = 2_800L
 
-    internal var backend: AdsSdkBackend = RealUnityAdsBackend
+    internal var backend: AdsSdkBackend = RealStartIoWithUnityFallbackBackend
     internal var clockMs: () -> Long = { System.currentTimeMillis() }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -146,69 +489,113 @@ object UnityAdsManager {
     private var interstitialShowStartedMs: Long = 0L
     private var pendingRewarded: PendingRewardedRequest? = null
     private var initAttemptToken: Int = 0
+    private var unityInitAttemptToken: Int = 0
     private var rewardedAttemptToken: Int = 0
     private var interstitialAttemptToken: Int = 0
-    private val postConnectRefreshRef = java.util.concurrent.atomic.AtomicReference<Runnable?>(null)
+    private var isAppInForeground: Boolean = true
+    private var initialInterstitialPreloaded: Boolean = false
+    private var initialRewardedPreloaded: Boolean = false
+    private var needsInterstitialReload: Boolean = false
+    private var rewardEarnedForCurrentShow: Boolean = false
+    private var loadedInterstitialSource: LoadedSource = LoadedSource.NONE
+    private var loadedRewardedSource: LoadedSource = LoadedSource.NONE
+    private var unityFallbackInitStarted: Boolean = false
+    private val postConnectRefreshRef = AtomicReference<Runnable?>(null)
 
     private val _state = MutableStateFlow(AdRuntimeState())
     val state: StateFlow<AdRuntimeState> = _state.asStateFlow()
 
     private val initTimeoutRunnable = Runnable {
-        if (_state.value.initializing && !_state.value.initialized) {
-            Log.w(TAG, "Unity Ads init timed out after ${INIT_TIMEOUT_MS}ms")
-            handleInitFailure(null, "Ad initialization timed out") {}
+        if (_state.value.initializing && !_state.value.startIoInitialized) {
+            Log.w(TAG, "Start.io init timed out after ${INIT_TIMEOUT_MS}ms")
+            handleStartIoInitFailure("Start.io initialization timed out") {}
         }
     }
 
     private val rewardedTimeoutRunnable = Runnable {
         if (_state.value.rewardedLoading && !_state.value.rewardedReady) {
             Log.w(TAG, "Rewarded ad load timed out after ${LOAD_TIMEOUT_MS}ms")
-            handleRewardedLoadFailure("Video ad took too long to load") {}
+            handleRewardedLoadFailure("Video ad took too long to load", fromFallback = false) {}
         }
     }
 
     private val interstitialTimeoutRunnable = Runnable {
         if (_state.value.interstitialLoading && !_state.value.interstitialReady) {
             Log.w(TAG, "Interstitial ad load timed out after ${LOAD_TIMEOUT_MS}ms")
-            handleInterstitialLoadFailure()
+            handleInterstitialLoadFailure(fromFallback = false)
         }
     }
 
     private val initRetryRunnable = Runnable {
         val ctx = lastContextRef?.get() ?: return@Runnable
-        if (!_state.value.initialized && !_state.value.initializing) {
-            initialize(ctx, lastConsentGranted)
+        if (!isPremiumUser(ctx) && !_state.value.startIoInitialized && !_state.value.initializing) {
+            initialize(ctx, lastConsentGranted, isRetry = true)
         }
     }
 
     private val rewardedRetryRunnable = Runnable {
-        if (_state.value.initialized && !_state.value.rewardedReady && !_state.value.rewardedLoading) {
-            loadRewarded()
+        val ctx = lastContextRef?.get()
+        if (ctx != null && isPremiumUser(ctx)) return@Runnable
+        if (_state.value.initialized && !_state.value.rewardedReady && !_state.value.rewardedLoading &&
+            (isAppInForeground || pendingRewarded != null)
+        ) {
+            loadRewarded(isRetry = true)
         }
     }
 
     private val interstitialRetryRunnable = Runnable {
-        if (_state.value.initialized && !_state.value.interstitialReady && !_state.value.interstitialLoading) {
-            loadInterstitial()
+        val ctx = lastContextRef?.get()
+        if (ctx != null && isPremiumUser(ctx)) return@Runnable
+        if (isAppInForeground && _state.value.initialized &&
+            !_state.value.interstitialReady && !_state.value.interstitialLoading
+        ) {
+            loadInterstitial(isRetry = true)
         }
     }
 
-    private fun backoffDelayFor(attempt: Int): Long =
-        BACKOFF_MS[attempt.coerceIn(0, BACKOFF_MS.lastIndex)]
+    private fun isPremiumUser(context: Context?): Boolean {
+        if (context == null) return false
+        return runCatching { AccountManager.isPremium(context.applicationContext) }.getOrDefault(false)
+    }
+
+    fun onAppForegrounded() {
+        isAppInForeground = true
+    }
+
+    fun onAppBackgrounded() {
+        isAppInForeground = false
+        mainHandler.removeCallbacks(interstitialRetryRunnable)
+    }
 
     fun applyPrivacyConsent(context: Context, granted: Boolean) {
         lastConsentGranted = granted
         lastContextRef = WeakReference(context.applicationContext)
-        backend.applyPrivacyConsent(context, granted)
+        backend.applyPrivacyConsent(context.applicationContext, granted)
+    }
+
+    /**
+     * Called once at app startup (AceApplication.onCreate) so Start.io initializes
+     * cleanly before any ad requests, with return ads and splash ads disabled.
+     */
+    fun initStartIoAtStartup(context: Context) {
+        val appCtx = context.applicationContext
+        if (isPremiumUser(appCtx)) return
+        val consentGranted = runCatching {
+            appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+                .getBoolean("ad_consent_granted", false)
+        }.getOrDefault(false)
+        initialize(appCtx, consentGranted = consentGranted)
     }
 
     fun initialize(
         context: Context,
         consentGranted: Boolean,
         forceRetry: Boolean = false,
+        isRetry: Boolean = false,
         onEvent: (String) -> Unit = {}
     ) {
         val appCtx = context.applicationContext
+        if (isPremiumUser(appCtx)) return
         lastContextRef = WeakReference(appCtx)
         lastConsentGranted = consentGranted
         applyPrivacyConsent(appCtx, consentGranted)
@@ -216,26 +603,28 @@ object UnityAdsManager {
         val now = clockMs()
         val current = _state.value
 
-        // If already initialized on the SDK side, sync immediately and preload.
-        if (current.initialized || backend.isInitialized()) {
+        if (current.startIoInitialized) {
             mainHandler.removeCallbacks(initTimeoutRunnable)
             mainHandler.removeCallbacks(initRetryRunnable)
-            if (!current.initialized) {
-                _state.update { it.copy(initialized = true, initializing = false, initRetryCount = 0, lastMessage = null) }
-            }
-            if (!current.rewardedReady && (!current.rewardedLoading || forceRetry)) {
+            if (pendingRewarded != null && !current.rewardedReady && !current.rewardedLoading) {
                 loadRewarded(force = forceRetry, onEvent = onEvent)
-            }
-            if (!current.interstitialReady && (!current.interstitialLoading || forceRetry)) {
-                loadInterstitial(force = forceRetry)
             }
             return
         }
 
-        // Recover if an earlier init attempt hung past the watchdog window.
+        if (STARTIO_APP_ID.isBlank()) {
+            Log.w(TAG, "STARTIO_APP_ID is blank; initializing Unity Ads fallback")
+            ensureUnityFallbackInitialized(appCtx, onEvent)
+            return
+        }
+
         val initStuck = current.initializing && (now - initStartedMs >= INIT_TIMEOUT_MS)
         if (current.initializing && !forceRetry && !initStuck) {
             return
+        }
+
+        if (!isRetry) {
+            _state.update { it.copy(initRetryCount = 0) }
         }
 
         mainHandler.removeCallbacks(initTimeoutRunnable)
@@ -246,87 +635,146 @@ object UnityAdsManager {
         mainHandler.postDelayed(initTimeoutRunnable, INIT_TIMEOUT_MS)
 
         runCatching {
-            backend.initialize(
+            backend.initStartIo(
                 appCtx,
-                GAME_ID,
-                TEST_MODE,
-                object : IUnityAdsInitializationListener {
-                    override fun onInitializationComplete() {
+                STARTIO_APP_ID,
+                BuildConfig.DEBUG,
+                object : NetworkInitCallback {
+                    override fun onInitSuccess() {
                         if (token != initAttemptToken) return
-                        mainHandler.removeCallbacks(initTimeoutRunnable)
-                        mainHandler.removeCallbacks(initRetryRunnable)
-                        _state.update {
-                            it.copy(
-                                initialized = true,
-                                initializing = false,
-                                initRetryCount = 0,
-                                bannerRefreshTick = it.bannerRefreshTick + 1,
-                                lastMessage = null
-                            )
+                        mainHandler.post {
+                            if (token != initAttemptToken) return@post
+                            if (isPremiumUser(appCtx)) return@post
+                            mainHandler.removeCallbacks(initTimeoutRunnable)
+                            mainHandler.removeCallbacks(initRetryRunnable)
+                            _state.update {
+                                it.copy(
+                                    initialized = true,
+                                    startIoInitialized = true,
+                                    initializing = false,
+                                    initRetryCount = 0,
+                                    activeNetwork = "startio",
+                                    bannerRefreshTick = it.bannerRefreshTick + 1,
+                                    lastMessage = null
+                                )
+                            }
+                            onEvent("Ads ready")
+                            val latest = _state.value
+                            if (pendingRewarded != null && !latest.rewardedReady && !latest.rewardedLoading) {
+                                initialRewardedPreloaded = true
+                                loadRewarded(onEvent = onEvent)
+                            } else if (!initialInterstitialPreloaded) {
+                                if (isAppInForeground) {
+                                    initialInterstitialPreloaded = true
+                                    mainHandler.postDelayed({ loadInterstitial() }, 1_500L)
+                                } else {
+                                    needsInterstitialReload = true
+                                }
+                            }
                         }
-                        onEvent("Ads ready")
-                        // Preload rewarded promptly if a user is already waiting, otherwise stagger for banners.
-                        val rewardedDelay = if (pendingRewarded != null) 0L else 500L
-                        mainHandler.postDelayed({ loadRewarded(onEvent = onEvent) }, rewardedDelay)
-                        mainHandler.postDelayed({ loadInterstitial() }, 2000L)
                     }
 
-                    override fun onInitializationFailed(
-                        error: UnityAds.UnityAdsInitializationError?,
-                        message: String?
-                    ) {
+                    override fun onInitFailed(errorMessage: String) {
                         if (token != initAttemptToken) return
-                        handleInitFailure(error, message, onEvent)
+                        mainHandler.post {
+                            if (token != initAttemptToken) return@post
+                            handleStartIoInitFailure(errorMessage, onEvent)
+                        }
                     }
                 }
             )
         }.onFailure { err ->
             if (token == initAttemptToken) {
-                handleInitFailure(null, err.message ?: "Initialization exception", onEvent)
+                handleStartIoInitFailure(err.message ?: "Start.io init exception", onEvent)
             }
         }
     }
 
-    private fun handleInitFailure(
-        error: UnityAds.UnityAdsInitializationError?,
-        message: String?,
-        onEvent: (String) -> Unit
-    ) {
+    private fun handleStartIoInitFailure(message: String?, onEvent: (String) -> Unit) {
         mainHandler.removeCallbacks(initTimeoutRunnable)
-        val detail = message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Initialization failed"
+        val detail = message?.takeIf { it.isNotBlank() } ?: "Start.io initialization failed"
         val nextRetry = _state.value.initRetryCount + 1
         _state.update {
             it.copy(
-                initialized = false,
                 initializing = false,
+                startIoInitialized = false,
                 initRetryCount = nextRetry,
                 lastMessage = detail
             )
         }
-        Log.w(TAG, "Ads init failed (attempt $nextRetry): $detail")
-        pendingRewarded?.let { req ->
-            pendingRewarded = null
-            req.onMessage("Ads are temporarily unavailable. Please check your connection and try again.")
-        }
+        Log.w(TAG, "Start.io init failed (attempt $nextRetry): $detail")
+        lastContextRef?.get()?.let { ensureUnityFallbackInitialized(it, onEvent) }
         if (nextRetry <= MAX_AUTO_RETRIES) {
-            val delay = backoffDelayFor(nextRetry - 1)
             mainHandler.removeCallbacks(initRetryRunnable)
-            mainHandler.postDelayed(initRetryRunnable, delay)
-        } else {
-            onEvent("Ads unavailable right now")
+            mainHandler.postDelayed(initRetryRunnable, RETRY_DELAY_MS)
         }
     }
 
-    /**
-     * Called on app resume or network reconnect to recover stalled ads,
-     * clear stuck "showing" states, and nudge banner reload if needed.
-     */
+    fun ensureUnityFallbackInitialized(context: Context, onEvent: (String) -> Unit = {}) {
+        val appCtx = context.applicationContext
+        if (isPremiumUser(appCtx)) return
+        if (_state.value.unityFallbackInitialized || backend.isUnityFallbackInitialized()) {
+            _state.update { it.copy(initialized = true, unityFallbackInitialized = true) }
+            return
+        }
+        if (unityFallbackInitStarted || UNITY_GAME_ID.isBlank()) return
+        unityFallbackInitStarted = true
+        val token = ++unityInitAttemptToken
+        runCatching {
+            backend.initUnityFallback(
+                appCtx,
+                UNITY_GAME_ID,
+                UNITY_TEST_MODE,
+                object : NetworkInitCallback {
+                    override fun onInitSuccess() {
+                        if (token != unityInitAttemptToken) return
+                        mainHandler.post {
+                            if (token != unityInitAttemptToken) return@post
+                            if (isPremiumUser(appCtx)) return@post
+                            _state.update {
+                                it.copy(
+                                    initialized = true,
+                                    unityFallbackInitialized = true,
+                                    activeNetwork = if (it.startIoInitialized) it.activeNetwork else "unity_fallback"
+                                )
+                            }
+                            onEvent("Fallback ads ready")
+                            if (pendingRewarded != null && !_state.value.rewardedReady) {
+                                loadUnityFallbackRewarded(onEvent)
+                            }
+                        }
+                    }
+
+                    override fun onInitFailed(errorMessage: String) {
+                        if (token != unityInitAttemptToken) return
+                        mainHandler.post {
+                            unityFallbackInitStarted = false
+                            Log.w(TAG, "Unity Ads fallback init failed: $errorMessage")
+                            pendingRewarded?.let { req ->
+                                pendingRewarded = null
+                                req.onMessage("No video ad available right now. Please try again shortly.")
+                            }
+                        }
+                    }
+                }
+            )
+        }.onFailure {
+            unityFallbackInitStarted = false
+            Log.w(TAG, "Unity Ads fallback init threw: ${it.message}")
+        }
+    }
+
     fun ensureReady(
         context: Context,
         consentGranted: Boolean,
-        isPremium: Boolean
+        isPremium: Boolean,
+        isPostConnect: Boolean = false
     ) {
-        if (isPremium) return
+        val appCtx = context.applicationContext
+        if (isPremium || isPremiumUser(appCtx)) return
+        if (!isPostConnect) {
+            isAppInForeground = true
+        }
         val now = clockMs()
         val st = _state.value
         if (st.rewardedShowing && now - rewardedShowStartedMs >= SHOW_STUCK_TIMEOUT_MS) {
@@ -336,37 +784,36 @@ object UnityAdsManager {
             _state.update { it.copy(interstitialShowing = false) }
         }
         if (!st.initialized && !st.initializing) {
-            _state.update { it.copy(initRetryCount = 0) }
-            initialize(context, consentGranted, forceRetry = true)
+            initialize(appCtx, consentGranted, forceRetry = true)
             return
         }
         if (st.initialized) {
-            if (!st.rewardedReady && (!st.rewardedLoading || now - rewardedLoadStartedMs >= LOAD_TIMEOUT_MS)) {
-                _state.update { it.copy(rewardedRetryCount = 0) }
-                loadRewarded(force = true)
-            }
-            if (!st.interstitialReady && (!st.interstitialLoading || now - interstitialLoadStartedMs >= LOAD_TIMEOUT_MS)) {
+            if (isAppInForeground && needsInterstitialReload &&
+                !st.interstitialReady && !st.interstitialLoading
+            ) {
+                needsInterstitialReload = false
+                initialInterstitialPreloaded = true
                 _state.update { it.copy(interstitialRetryCount = 0) }
                 loadInterstitial(force = true)
             }
-            _state.update { it.copy(bannerRefreshTick = it.bannerRefreshTick + 1) }
+            if (isPostConnect) {
+                _state.update { it.copy(bannerRefreshTick = it.bannerRefreshTick + 1) }
+            }
         }
     }
 
     /**
-     * Schedules a post-connect Unity Ads readiness check and banner refresh on the main thread
-     * after routes have settled. Respects premium ad-free state and saved privacy consent.
+     * Schedules a single debounced post-connect ad readiness check & banner refresh
+     * (default 2.8s after VPN tunnel connects) while preserving consent and premium gating.
      */
     @JvmStatic
+    @JvmOverloads
     fun schedulePostConnectRefresh(
         context: Context,
         delayMs: Long = POST_CONNECT_REFRESH_DELAY_MS
     ) {
         val appCtx = context.applicationContext
-        val isPremium = runCatching {
-            com.nusantara.injector.account.AccountManager.isPremium(appCtx)
-        }.getOrDefault(false)
-        if (isPremium) return
+        if (isPremiumUser(appCtx)) return
 
         val consentGranted = runCatching {
             appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
@@ -376,68 +823,139 @@ object UnityAdsManager {
         val safeDelay = delayMs.coerceAtLeast(0L)
         val runnable = Runnable {
             postConnectRefreshRef.set(null)
-            val stillPremium = runCatching {
-                com.nusantara.injector.account.AccountManager.isPremium(appCtx)
-            }.getOrDefault(false)
-            if (!stillPremium) {
-                ensureReady(appCtx, consentGranted, isPremium = false)
+            if (!isPremiumUser(appCtx)) {
+                ensureReady(appCtx, consentGranted, isPremium = false, isPostConnect = true)
             }
         }
         postConnectRefreshRef.getAndSet(runnable)?.let { mainHandler.removeCallbacks(it) }
         mainHandler.postDelayed(runnable, safeDelay)
     }
 
-    fun loadInterstitial(force: Boolean = false) {
+    fun loadInterstitial(force: Boolean = false, isRetry: Boolean = false) {
+        val ctx = lastContextRef?.get() ?: return
+        if (isPremiumUser(ctx)) return
         val st = _state.value
-        if (!st.initialized && !backend.isInitialized()) return
-        if (INTERSTITIAL_PLACEMENT_ID.isBlank()) return
+        if (!isAppInForeground && !force) {
+            needsInterstitialReload = true
+            return
+        }
         val now = clockMs()
         val stuck = st.interstitialLoading && (now - interstitialLoadStartedMs >= LOAD_TIMEOUT_MS)
         if (st.interstitialLoading && !force && !stuck) return
 
+        if (!isRetry) {
+            _state.update { it.copy(interstitialRetryCount = 0) }
+        }
         mainHandler.removeCallbacks(interstitialTimeoutRunnable)
         mainHandler.removeCallbacks(interstitialRetryRunnable)
         val token = ++interstitialAttemptToken
         interstitialLoadStartedMs = now
+        needsInterstitialReload = false
+        initialInterstitialPreloaded = true
+        loadedInterstitialSource = LoadedSource.NONE
         _state.update { it.copy(interstitialLoading = true, interstitialReady = false) }
         mainHandler.postDelayed(interstitialTimeoutRunnable, LOAD_TIMEOUT_MS)
 
-        runCatching {
-            backend.load(
-                INTERSTITIAL_PLACEMENT_ID,
-                object : IUnityAdsLoadListener {
-                    override fun onUnityAdsAdLoaded(placementId: String?) {
-                        if (token != interstitialAttemptToken) return
-                        mainHandler.removeCallbacks(interstitialTimeoutRunnable)
-                        mainHandler.removeCallbacks(interstitialRetryRunnable)
-                        _state.update {
-                            it.copy(
-                                interstitialLoading = false,
-                                interstitialReady = true,
-                                interstitialRetryCount = 0
-                            )
+        if (st.startIoInitialized) {
+            runCatching {
+                backend.loadStartIoInterstitial(
+                    ctx,
+                    object : NetworkAdCallback {
+                        override fun onAdLoaded() {
+                            if (token != interstitialAttemptToken) return
+                            mainHandler.post {
+                                if (token != interstitialAttemptToken) return@post
+                                mainHandler.removeCallbacks(interstitialTimeoutRunnable)
+                                mainHandler.removeCallbacks(interstitialRetryRunnable)
+                                loadedInterstitialSource = LoadedSource.STARTIO
+                                _state.update {
+                                    it.copy(
+                                        interstitialLoading = false,
+                                        interstitialReady = true,
+                                        interstitialRetryCount = 0,
+                                        activeNetwork = "startio"
+                                    )
+                                }
+                            }
                         }
-                    }
 
-                    override fun onUnityAdsFailedToLoad(
-                        placementId: String?,
-                        error: UnityAds.UnityAdsLoadError?,
-                        message: String?
-                    ) {
-                        if (token != interstitialAttemptToken) return
-                        Log.w(TAG, "Interstitial failed to load ($error): $message")
-                        handleInterstitialLoadFailure()
+                        override fun onAdLoadFailed(errorMessage: String) {
+                            if (token != interstitialAttemptToken) return
+                            mainHandler.post {
+                                if (token != interstitialAttemptToken) return@post
+                                Log.w(TAG, "Start.io interstitial no fill: $errorMessage — trying Unity fallback")
+                                tryUnityFallbackInterstitial(ctx, token)
+                            }
+                        }
+
+                        override fun onAdDisplayed() = Unit
+                        override fun onAdDisplayFailed(errorMessage: String) = Unit
+                        override fun onAdClicked() = Unit
+                        override fun onAdClosed() = Unit
                     }
+                )
+            }.onFailure {
+                if (token == interstitialAttemptToken) {
+                    tryUnityFallbackInterstitial(ctx, token)
                 }
-            )
-        }.onFailure {
-            if (token == interstitialAttemptToken) handleInterstitialLoadFailure()
+            }
+        } else {
+            tryUnityFallbackInterstitial(ctx, token)
         }
     }
 
-    private fun handleInterstitialLoadFailure() {
+    private fun tryUnityFallbackInterstitial(context: Context, token: Int) {
+        if (!_state.value.unityFallbackInitialized && !backend.isUnityFallbackInitialized()) {
+            ensureUnityFallbackInitialized(context)
+            handleInterstitialLoadFailure(fromFallback = true)
+            return
+        }
+        runCatching {
+            backend.loadUnityInterstitial(
+                UNITY_INTERSTITIAL_PLACEMENT_ID,
+                object : NetworkAdCallback {
+                    override fun onAdLoaded() {
+                        if (token != interstitialAttemptToken) return
+                        mainHandler.post {
+                            if (token != interstitialAttemptToken) return@post
+                            mainHandler.removeCallbacks(interstitialTimeoutRunnable)
+                            mainHandler.removeCallbacks(interstitialRetryRunnable)
+                            loadedInterstitialSource = LoadedSource.UNITY_FALLBACK
+                            _state.update {
+                                it.copy(
+                                    interstitialLoading = false,
+                                    interstitialReady = true,
+                                    interstitialRetryCount = 0,
+                                    activeNetwork = "unity_fallback"
+                                )
+                            }
+                        }
+                    }
+
+                    override fun onAdLoadFailed(errorMessage: String) {
+                        if (token != interstitialAttemptToken) return
+                        mainHandler.post {
+                            if (token != interstitialAttemptToken) return@post
+                            Log.w(TAG, "Unity fallback interstitial failed: $errorMessage")
+                            handleInterstitialLoadFailure(fromFallback = true)
+                        }
+                    }
+
+                    override fun onAdDisplayed() = Unit
+                    override fun onAdDisplayFailed(errorMessage: String) = Unit
+                    override fun onAdClicked() = Unit
+                    override fun onAdClosed() = Unit
+                }
+            )
+        }.onFailure {
+            if (token == interstitialAttemptToken) handleInterstitialLoadFailure(fromFallback = true)
+        }
+    }
+
+    private fun handleInterstitialLoadFailure(fromFallback: Boolean) {
         mainHandler.removeCallbacks(interstitialTimeoutRunnable)
         val nextRetry = _state.value.interstitialRetryCount + 1
+        loadedInterstitialSource = LoadedSource.NONE
         _state.update {
             it.copy(
                 interstitialLoading = false,
@@ -445,10 +963,20 @@ object UnityAdsManager {
                 interstitialRetryCount = nextRetry
             )
         }
-        if (nextRetry <= MAX_AUTO_RETRIES) {
+        if (nextRetry <= MAX_AUTO_RETRIES && isAppInForeground) {
             mainHandler.removeCallbacks(interstitialRetryRunnable)
-            mainHandler.postDelayed(interstitialRetryRunnable, backoffDelayFor(nextRetry - 1))
+            mainHandler.postDelayed(interstitialRetryRunnable, RETRY_DELAY_MS)
+        } else if (fromFallback || !isAppInForeground) {
+            needsInterstitialReload = true
         }
+    }
+
+    private fun handleInterstitialFinished(onDone: () -> Unit) {
+        loadedInterstitialSource = LoadedSource.NONE
+        backend.clearStartIoInterstitial()
+        _state.update { it.copy(interstitialShowing = false, interstitialReady = false) }
+        needsInterstitialReload = true
+        onDone()
     }
 
     fun showInterstitialIfReady(
@@ -456,13 +984,14 @@ object UnityAdsManager {
         isPremium: Boolean,
         onDone: () -> Unit = {}
     ) {
-        if (isPremium) {
+        if (isPremium || isPremiumUser(activity)) {
             onDone()
             return
         }
+        lastContextRef = WeakReference(activity.applicationContext)
         val st = _state.value
         val now = clockMs()
-        if (!st.initialized && !backend.isInitialized()) {
+        if (!st.initialized) {
             initialize(activity, lastConsentGranted)
             onDone()
             return
@@ -475,109 +1004,196 @@ object UnityAdsManager {
             onDone()
             return
         }
-        if (!st.interstitialReady) {
-            loadInterstitial()
+
+        val startIoReady = backend.isStartIoInterstitialReady()
+        val unityReady = backend.isUnityInterstitialReady()
+        if (!startIoReady && !unityReady) {
+            _state.update { it.copy(interstitialReady = false) }
+            loadedInterstitialSource = LoadedSource.NONE
+            if (isAppInForeground) {
+                loadInterstitial()
+            } else {
+                needsInterstitialReload = true
+            }
             onDone()
             return
         }
+
         lastInterstitialShownMs = now
         interstitialShowStartedMs = now
         _state.update { it.copy(interstitialShowing = true, interstitialReady = false) }
+
+        val callback = object : NetworkAdCallback {
+            override fun onAdLoaded() = Unit
+            override fun onAdLoadFailed(errorMessage: String) = Unit
+
+            override fun onAdDisplayed() {
+                mainHandler.post { _state.update { it.copy(interstitialShowing = true) } }
+            }
+
+            override fun onAdDisplayFailed(errorMessage: String) {
+                mainHandler.post { handleInterstitialFinished(onDone) }
+            }
+
+            override fun onAdClicked() = Unit
+
+            override fun onAdClosed() {
+                mainHandler.post { handleInterstitialFinished(onDone) }
+            }
+        }
+
         runCatching {
-            backend.show(
-                activity,
-                INTERSTITIAL_PLACEMENT_ID,
-                UnityAdsShowOptions(),
-                object : IUnityAdsShowListener {
-                    override fun onUnityAdsShowFailure(
-                        placementId: String?,
-                        error: UnityAds.UnityAdsShowError?,
-                        message: String?
-                    ) {
-                        _state.update { it.copy(interstitialShowing = false) }
-                        loadInterstitial()
-                        onDone()
-                    }
-
-                    override fun onUnityAdsShowStart(placementId: String?) {
-                        _state.update { it.copy(interstitialShowing = true) }
-                    }
-
-                    override fun onUnityAdsShowClick(placementId: String?) = Unit
-
-                    override fun onUnityAdsShowComplete(
-                        placementId: String?,
-                        state: UnityAds.UnityAdsShowCompletionState?
-                    ) {
-                        _state.update { it.copy(interstitialShowing = false) }
-                        loadInterstitial()
-                        onDone()
-                    }
-                }
-            )
+            if (startIoReady) {
+                _state.update { it.copy(activeNetwork = "startio") }
+                backend.showStartIoInterstitial(activity, callback)
+            } else {
+                _state.update { it.copy(activeNetwork = "unity_fallback") }
+                backend.showUnityInterstitial(activity, UNITY_INTERSTITIAL_PLACEMENT_ID, callback)
+            }
         }.onFailure {
-            _state.update { it.copy(interstitialShowing = false) }
-            loadInterstitial()
-            onDone()
+            handleInterstitialFinished(onDone)
         }
     }
 
-    fun loadRewarded(force: Boolean = false, onEvent: (String) -> Unit = {}) {
+    fun loadRewarded(
+        force: Boolean = false,
+        isRetry: Boolean = false,
+        onEvent: (String) -> Unit = {}
+    ) {
+        val ctx = lastContextRef?.get() ?: return
+        if (isPremiumUser(ctx)) return
         val st = _state.value
-        if (!st.initialized && !backend.isInitialized()) return
-        if (REWARDED_PLACEMENT_ID.isBlank()) return
         val now = clockMs()
         val stuck = st.rewardedLoading && (now - rewardedLoadStartedMs >= LOAD_TIMEOUT_MS)
         if (st.rewardedLoading && !force && !stuck) return
 
+        if (!isRetry) {
+            _state.update { it.copy(rewardedRetryCount = 0) }
+        }
         mainHandler.removeCallbacks(rewardedTimeoutRunnable)
         mainHandler.removeCallbacks(rewardedRetryRunnable)
         val token = ++rewardedAttemptToken
         rewardedLoadStartedMs = now
+        initialRewardedPreloaded = true
+        loadedRewardedSource = LoadedSource.NONE
         _state.update { it.copy(rewardedLoading = true, rewardedReady = false) }
         mainHandler.postDelayed(rewardedTimeoutRunnable, LOAD_TIMEOUT_MS)
 
-        runCatching {
-            backend.load(
-                REWARDED_PLACEMENT_ID,
-                object : IUnityAdsLoadListener {
-                    override fun onUnityAdsAdLoaded(placementId: String?) {
-                        if (token != rewardedAttemptToken) return
-                        mainHandler.removeCallbacks(rewardedTimeoutRunnable)
-                        mainHandler.removeCallbacks(rewardedRetryRunnable)
-                        _state.update {
-                            it.copy(
-                                rewardedLoading = false,
-                                rewardedReady = true,
-                                rewardedRetryCount = 0,
-                                lastMessage = null
-                            )
+        if (st.startIoInitialized) {
+            runCatching {
+                backend.loadStartIoRewarded(
+                    ctx,
+                    object : NetworkAdCallback {
+                        override fun onAdLoaded() {
+                            if (token != rewardedAttemptToken) return
+                            mainHandler.post {
+                                if (token != rewardedAttemptToken) return@post
+                                mainHandler.removeCallbacks(rewardedTimeoutRunnable)
+                                mainHandler.removeCallbacks(rewardedRetryRunnable)
+                                loadedRewardedSource = LoadedSource.STARTIO
+                                _state.update {
+                                    it.copy(
+                                        rewardedLoading = false,
+                                        rewardedReady = true,
+                                        rewardedRetryCount = 0,
+                                        activeNetwork = "startio",
+                                        lastMessage = null
+                                    )
+                                }
+                                maybeFulfillPendingRewarded()
+                            }
                         }
-                        maybeFulfillPendingRewarded()
+
+                        override fun onAdLoadFailed(errorMessage: String) {
+                            if (token != rewardedAttemptToken) return
+                            mainHandler.post {
+                                if (token != rewardedAttemptToken) return@post
+                                Log.w(TAG, "Start.io rewarded no fill: $errorMessage — trying Unity fallback")
+                                loadUnityFallbackRewarded(onEvent, existingToken = token)
+                            }
+                        }
+
+                        override fun onAdDisplayed() = Unit
+                        override fun onAdDisplayFailed(errorMessage: String) = Unit
+                        override fun onAdClicked() = Unit
+                        override fun onAdClosed() = Unit
+                    }
+                )
+            }.onFailure {
+                if (token == rewardedAttemptToken) {
+                    loadUnityFallbackRewarded(onEvent, existingToken = token)
+                }
+            }
+        } else {
+            loadUnityFallbackRewarded(onEvent, existingToken = token)
+        }
+    }
+
+    private fun loadUnityFallbackRewarded(
+        onEvent: (String) -> Unit = {},
+        existingToken: Int? = null
+    ) {
+        val ctx = lastContextRef?.get() ?: return
+        val token = existingToken ?: ++rewardedAttemptToken
+        if (!_state.value.unityFallbackInitialized && !backend.isUnityFallbackInitialized()) {
+            ensureUnityFallbackInitialized(ctx, onEvent)
+            handleRewardedLoadFailure("Start.io unavailable; preparing fallback ad", fromFallback = true, onEvent = onEvent)
+            return
+        }
+        runCatching {
+            backend.loadUnityRewarded(
+                UNITY_REWARDED_PLACEMENT_ID,
+                object : NetworkAdCallback {
+                    override fun onAdLoaded() {
+                        if (token != rewardedAttemptToken) return
+                        mainHandler.post {
+                            if (token != rewardedAttemptToken) return@post
+                            mainHandler.removeCallbacks(rewardedTimeoutRunnable)
+                            mainHandler.removeCallbacks(rewardedRetryRunnable)
+                            loadedRewardedSource = LoadedSource.UNITY_FALLBACK
+                            _state.update {
+                                it.copy(
+                                    rewardedLoading = false,
+                                    rewardedReady = true,
+                                    rewardedRetryCount = 0,
+                                    activeNetwork = "unity_fallback",
+                                    lastMessage = null
+                                )
+                            }
+                            maybeFulfillPendingRewarded()
+                        }
                     }
 
-                    override fun onUnityAdsFailedToLoad(
-                        placementId: String?,
-                        error: UnityAds.UnityAdsLoadError?,
-                        message: String?
-                    ) {
+                    override fun onAdLoadFailed(errorMessage: String) {
                         if (token != rewardedAttemptToken) return
-                        val detail = message?.takeIf { it.isNotBlank() } ?: error?.name ?: "Ad unavailable"
-                        Log.w(TAG, "Rewarded failed to load ($error): $detail")
-                        handleRewardedLoadFailure(detail, onEvent)
+                        mainHandler.post {
+                            if (token != rewardedAttemptToken) return@post
+                            Log.w(TAG, "Unity fallback rewarded failed: $errorMessage")
+                            handleRewardedLoadFailure(errorMessage, fromFallback = true, onEvent = onEvent)
+                        }
                     }
+
+                    override fun onAdDisplayed() = Unit
+                    override fun onAdDisplayFailed(errorMessage: String) = Unit
+                    override fun onAdClicked() = Unit
+                    override fun onAdClosed() = Unit
                 }
             )
         }.onFailure { err ->
             if (token == rewardedAttemptToken) {
-                handleRewardedLoadFailure(err.message ?: "Ad unavailable", onEvent)
+                handleRewardedLoadFailure(err.message ?: "Video ad unavailable", fromFallback = true, onEvent = onEvent)
             }
         }
     }
 
-    private fun handleRewardedLoadFailure(detail: String, onEvent: (String) -> Unit) {
+    private fun handleRewardedLoadFailure(
+        detail: String,
+        fromFallback: Boolean,
+        onEvent: (String) -> Unit
+    ) {
         mainHandler.removeCallbacks(rewardedTimeoutRunnable)
         val nextRetry = _state.value.rewardedRetryCount + 1
+        loadedRewardedSource = LoadedSource.NONE
         _state.update {
             it.copy(
                 rewardedLoading = false,
@@ -588,11 +1204,11 @@ object UnityAdsManager {
         }
         pendingRewarded?.let { req ->
             pendingRewarded = null
-            req.onMessage("No video ad available right now ($detail). Retrying automatically — try again shortly.")
+            req.onMessage("No video ad available right now. Please try again shortly.")
         }
-        if (nextRetry <= MAX_AUTO_RETRIES) {
+        if (nextRetry <= MAX_AUTO_RETRIES && (isAppInForeground || !fromFallback)) {
             mainHandler.removeCallbacks(rewardedRetryRunnable)
-            mainHandler.postDelayed(rewardedRetryRunnable, backoffDelayFor(nextRetry - 1))
+            mainHandler.postDelayed(rewardedRetryRunnable, RETRY_DELAY_MS)
         } else {
             onEvent("Video ad unavailable right now")
         }
@@ -613,10 +1229,14 @@ object UnityAdsManager {
         onAdClosed: () -> Unit = {},
         onMessage: (String) -> Unit
     ) {
+        if (isPremiumUser(activity)) {
+            onMessage("Premium accounts are ad-free.")
+            return
+        }
+        lastContextRef = WeakReference(activity.applicationContext)
         val st = _state.value
         val now = clockMs()
 
-        // Guard stuck showing flag from interrupted ad activities.
         if (st.rewardedShowing) {
             if (now - rewardedShowStartedMs >= SHOW_STUCK_TIMEOUT_MS) {
                 _state.update { it.copy(rewardedShowing = false) }
@@ -625,8 +1245,7 @@ object UnityAdsManager {
             }
         }
 
-        // If ads aren't initialized yet, queue this request and trigger immediate init!
-        if (!st.initialized && !backend.isInitialized()) {
+        if (!st.initialized) {
             pendingRewarded = PendingRewardedRequest(
                 activityRef = WeakReference(activity),
                 onRewardEarned = onRewardEarned,
@@ -639,8 +1258,11 @@ object UnityAdsManager {
             return
         }
 
-        // If not ready yet, queue auto-play and start/recover loading immediately.
-        if (!st.rewardedReady) {
+        val startIoReady = backend.isStartIoRewardedReady()
+        val unityReady = backend.isUnityRewardedReady()
+        if (!startIoReady && !unityReady) {
+            _state.update { it.copy(rewardedReady = false) }
+            loadedRewardedSource = LoadedSource.NONE
             pendingRewarded = PendingRewardedRequest(
                 activityRef = WeakReference(activity),
                 onRewardEarned = onRewardEarned,
@@ -660,48 +1282,63 @@ object UnityAdsManager {
 
         pendingRewarded = null
         rewardedShowStartedMs = now
+        rewardEarnedForCurrentShow = false
         _state.update { it.copy(rewardedShowing = true, rewardedReady = false) }
-        runCatching {
-            backend.show(
-                activity,
-                REWARDED_PLACEMENT_ID,
-                UnityAdsShowOptions(),
-                object : IUnityAdsShowListener {
-                    override fun onUnityAdsShowFailure(
-                        placementId: String?,
-                        error: UnityAds.UnityAdsShowError?,
-                        message: String?
-                    ) {
-                        _state.update { it.copy(rewardedShowing = false) }
-                        onMessage("Could not play ad right now. Please try again shortly.")
-                        loadRewarded(force = true)
-                    }
 
-                    override fun onUnityAdsShowStart(placementId: String?) {
-                        _state.update { it.copy(rewardedShowing = true) }
-                    }
+        val callback = object : NetworkAdCallback {
+            override fun onAdLoaded() = Unit
+            override fun onAdLoadFailed(errorMessage: String) = Unit
 
-                    override fun onUnityAdsShowClick(placementId: String?) = Unit
+            override fun onAdDisplayed() {
+                mainHandler.post { _state.update { it.copy(rewardedShowing = true) } }
+            }
 
-                    override fun onUnityAdsShowComplete(
-                        placementId: String?,
-                        state: UnityAds.UnityAdsShowCompletionState?
-                    ) {
-                        _state.update { it.copy(rewardedShowing = false) }
-                        onAdClosed()
-                        if (state == UnityAds.UnityAdsShowCompletionState.COMPLETED) {
-                            onRewardEarned()
-                        } else {
-                            onMessage("Video skipped — no bonus time added.")
-                        }
-                        loadRewarded()
+            override fun onAdDisplayFailed(errorMessage: String) {
+                mainHandler.post {
+                    loadedRewardedSource = LoadedSource.NONE
+                    backend.clearStartIoRewarded()
+                    _state.update { it.copy(rewardedShowing = false) }
+                    onMessage("Could not play ad right now. Please try again shortly.")
+                }
+            }
+
+            override fun onAdClicked() = Unit
+
+            override fun onAdRewarded() {
+                mainHandler.post {
+                    if (!rewardEarnedForCurrentShow) {
+                        rewardEarnedForCurrentShow = true
+                        onRewardEarned()
                     }
                 }
-            )
+            }
+
+            override fun onAdClosed() {
+                mainHandler.post {
+                    loadedRewardedSource = LoadedSource.NONE
+                    backend.clearStartIoRewarded()
+                    _state.update { it.copy(rewardedShowing = false) }
+                    onAdClosed()
+                    if (!rewardEarnedForCurrentShow) {
+                        onMessage("Video skipped — no bonus time added.")
+                    }
+                }
+            }
+        }
+
+        runCatching {
+            if (startIoReady) {
+                _state.update { it.copy(activeNetwork = "startio") }
+                backend.showStartIoRewarded(activity, callback)
+            } else {
+                _state.update { it.copy(activeNetwork = "unity_fallback") }
+                backend.showUnityRewarded(activity, UNITY_REWARDED_PLACEMENT_ID, callback)
+            }
         }.onFailure {
+            loadedRewardedSource = LoadedSource.NONE
+            backend.clearStartIoRewarded()
             _state.update { it.copy(rewardedShowing = false) }
             onMessage("Could not play ad right now. Please try again shortly.")
-            loadRewarded(force = true)
         }
     }
 
@@ -710,6 +1347,7 @@ object UnityAdsManager {
         mainHandler.removeCallbacksAndMessages(null)
         postConnectRefreshRef.set(null)
         initAttemptToken++
+        unityInitAttemptToken++
         rewardedAttemptToken++
         interstitialAttemptToken++
         pendingRewarded = null
@@ -719,7 +1357,16 @@ object UnityAdsManager {
         initStartedMs = 0L
         rewardedShowStartedMs = 0L
         interstitialShowStartedMs = 0L
-        backend = testBackend ?: RealUnityAdsBackend
+        isAppInForeground = true
+        initialInterstitialPreloaded = false
+        initialRewardedPreloaded = false
+        needsInterstitialReload = false
+        rewardEarnedForCurrentShow = false
+        loadedInterstitialSource = LoadedSource.NONE
+        loadedRewardedSource = LoadedSource.NONE
+        unityFallbackInitStarted = false
+        backend.reset()
+        backend = testBackend ?: RealStartIoWithUnityFallbackBackend
         clockMs = { System.currentTimeMillis() }
         _state.value = AdRuntimeState()
     }

@@ -59,6 +59,11 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
 import vpn.aceinjector.pro.by.toxicdeemodder.data.core.NetworkInspector
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceGold
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceOnGold
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.startapp.sdk.ads.banner.Banner
+import com.startapp.sdk.ads.banner.BannerListener
 import com.unity3d.services.banners.BannerErrorInfo
 import com.unity3d.services.banners.BannerView
 import com.unity3d.services.banners.UnityBannerSize
@@ -73,10 +78,11 @@ private fun Context.findActivity(): Activity? {
 }
 
 /**
- * Inline Unity banner card placed cleanly between content cards.
- * Keeps the BannerView attached and measured at full 320x50dp bounds even while
- * unloaded (using zero reported layout height + clipToBounds) so Unity's WebView
- * finishes rendering without leaving a stuck "Loading ad…" box on screen.
+ * Inline ad banner card placed cleanly between content cards.
+ * Primary: Start.io [Banner] rendered inside Compose [AndroidView] with [BannerListener].
+ * Fallback: standalone Unity Ads [BannerView] loaded only if Start.io fails to fill.
+ * Keeps zero reported layout height until an ad actually loads, and refreshes once
+ * after the debounced 2.8s post-connect trigger without spamming requests.
  */
 @Composable
 fun AceInlineBannerCard(
@@ -88,145 +94,24 @@ fun AceInlineBannerCard(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() } ?: return
+    val lifecycleOwner = LocalLifecycleOwner.current
     val adState by UnityAdsManager.state.collectAsState()
     var loaded by remember { mutableStateOf(false) }
-    val retryCountRef = remember { intArrayOf(0) }
-    val loadingRef = remember { booleanArrayOf(false) }
+    var showingFallback by remember { mutableStateOf(false) }
+    val loadingStartIoRef = remember { booleanArrayOf(false) }
+    val loadingUnityRef = remember { booleanArrayOf(false) }
+    val unityRetryCountRef = remember { intArrayOf(0) }
+    val lastRefreshTickRef = remember { intArrayOf(0) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-    val maxRetries = 4
-    val backoffDelays = remember { longArrayOf(8_000L, 15_000L, 25_000L, 40_000L) }
+    val unityBannerRef = remember { arrayOfNulls<BannerView>(1) }
+    val containerRef = remember { arrayOfNulls<FrameLayout>(1) }
 
-    val bannerView = remember(activity) {
-        runCatching {
-            BannerView(
-                activity,
-                UnityAdsManager.BANNER_PLACEMENT_ID,
-                UnityBannerSize(320, 50)
-            )
-        }.onFailure {
-            android.util.Log.w("AceUnityAds", "BannerView creation failed: ${it.message}")
-        }.getOrNull()
-    } ?: return
-
-    LaunchedEffect(adState.bannerRefreshTick) {
-        if (adState.bannerRefreshTick > 0 && !loaded && !loadingRef[0]) {
-            retryCountRef[0] = 0
-            loadingRef[0] = true
-            runCatching { bannerView.load() }.onFailure { loadingRef[0] = false }
-        }
+    val startIoBanner = remember(activity) {
+        runCatching { Banner(activity) }
+            .onFailure { android.util.Log.w("AceAds", "Start.io Banner creation failed: ${it.message}") }
+            .getOrNull()
     }
 
-    DisposableEffect(bannerView) {
-        var disposed = false
-        var triggerLoad: (() -> Unit)? = null
-
-        val timeoutRunnable = Runnable {
-            if (!disposed && loadingRef[0] && !loaded) {
-                loadingRef[0] = false
-                android.util.Log.w("AceUnityAds", "Banner load timed out (${retryCountRef[0]}/$maxRetries)")
-                if (retryCountRef[0] < maxRetries) {
-                    val delay = backoffDelays[retryCountRef[0].coerceAtMost(backoffDelays.lastIndex)]
-                    retryCountRef[0] += 1
-                    mainHandler.postDelayed({ triggerLoad?.invoke() }, delay)
-                }
-            }
-        }
-
-        val retryRunnable = Runnable {
-            if (!disposed) {
-                triggerLoad?.invoke()
-            }
-        }
-
-        triggerLoad = {
-            val curState = UnityAdsManager.state.value
-            if (!disposed && !loadingRef[0] && !curState.interstitialShowing && !curState.rewardedShowing) {
-                loadingRef[0] = true
-                mainHandler.removeCallbacks(timeoutRunnable)
-                mainHandler.postDelayed(timeoutRunnable, 15_000L)
-                android.util.Log.d("AceUnityAds", "Loading banner: ${UnityAdsManager.BANNER_PLACEMENT_ID}")
-                runCatching { bannerView.load() }.onFailure {
-                    loadingRef[0] = false
-                    mainHandler.removeCallbacks(timeoutRunnable)
-                    android.util.Log.w("AceUnityAds", "Banner load threw: ${it.message}")
-                }
-            } else if (!disposed && (curState.interstitialShowing || curState.rewardedShowing)) {
-                mainHandler.removeCallbacks(retryRunnable)
-                mainHandler.postDelayed(retryRunnable, 5_000L)
-            }
-        }
-
-        bannerView.listener = object : BannerView.IListener {
-            override fun onBannerLoaded(bannerAdView: BannerView) {
-                loadingRef[0] = false
-                retryCountRef[0] = 0
-                mainHandler.removeCallbacks(timeoutRunnable)
-                mainHandler.removeCallbacks(retryRunnable)
-                android.util.Log.d("AceUnityAds", "Banner loaded: ${bannerAdView.placementId}")
-                activity.runOnUiThread {
-                    if (!disposed) loaded = true
-                }
-            }
-
-            override fun onBannerShown(bannerAdView: BannerView) {
-                loadingRef[0] = false
-                mainHandler.removeCallbacks(timeoutRunnable)
-                android.util.Log.d("AceUnityAds", "Banner shown: ${bannerAdView.placementId}")
-                activity.runOnUiThread {
-                    if (!disposed) loaded = true
-                }
-            }
-
-            override fun onBannerClick(bannerAdView: BannerView) = Unit
-
-            override fun onBannerFailedToLoad(bannerAdView: BannerView, errorInfo: BannerErrorInfo) {
-                loadingRef[0] = false
-                mainHandler.removeCallbacks(timeoutRunnable)
-                android.util.Log.w(
-                    "AceUnityAds",
-                    "Banner failed (${errorInfo.errorCode}): ${errorInfo.errorMessage}"
-                )
-                activity.runOnUiThread {
-                    if (!disposed) {
-                        loaded = false
-                        if (retryCountRef[0] < maxRetries) {
-                            val delay = backoffDelays[retryCountRef[0].coerceAtMost(backoffDelays.lastIndex)]
-                            retryCountRef[0] += 1
-                            mainHandler.removeCallbacks(retryRunnable)
-                            mainHandler.postDelayed(retryRunnable, delay)
-                        }
-                    }
-                }
-            }
-
-            override fun onBannerLeftApplication(bannerAdView: BannerView) = Unit
-        }
-
-        val attachListener = object : android.view.View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: android.view.View) {
-                if (!loaded && !loadingRef[0]) {
-                    v.post { triggerLoad?.invoke() }
-                }
-            }
-
-            override fun onViewDetachedFromWindow(v: android.view.View) = Unit
-        }
-        bannerView.addOnAttachStateChangeListener(attachListener)
-        if (bannerView.isAttachedToWindow) {
-            bannerView.post { triggerLoad?.invoke() }
-        }
-
-        onDispose {
-            disposed = true
-            bannerView.removeOnAttachStateChangeListener(attachListener)
-            mainHandler.removeCallbacks(timeoutRunnable)
-            mainHandler.removeCallbacks(retryRunnable)
-            runCatching { bannerView.listener = null }
-            runCatching { bannerView.destroy() }
-        }
-    }
-
-    val shape = RoundedCornerShape(14.dp)
     val bannerWidthPx = remember(activity) {
         android.util.TypedValue.applyDimension(
             android.util.TypedValue.COMPLEX_UNIT_DIP,
@@ -242,6 +127,208 @@ fun AceInlineBannerCard(
         ).toInt()
     }
 
+    val loadUnityFallback: () -> Unit = remember(activity, bannerWidthPx, bannerHeightPx) {
+        {
+            if (!loadingUnityRef[0]) {
+                val curState = UnityAdsManager.state.value
+                if (!curState.interstitialShowing && !curState.rewardedShowing) {
+                    if (!curState.unityFallbackInitialized) {
+                        UnityAdsManager.ensureUnityFallbackInitialized(activity)
+                    }
+                    val existing = unityBannerRef[0] ?: runCatching {
+                        BannerView(
+                            activity,
+                            UnityAdsManager.UNITY_BANNER_PLACEMENT_ID,
+                            UnityBannerSize(320, 50)
+                        ).also { bv ->
+                            unityBannerRef[0] = bv
+                            bv.listener = object : BannerView.IListener {
+                                override fun onBannerLoaded(bannerAdView: BannerView) {
+                                    loadingUnityRef[0] = false
+                                    unityRetryCountRef[0] = 0
+                                    activity.runOnUiThread {
+                                        showingFallback = true
+                                        loaded = true
+                                        startIoBanner?.visibility = android.view.View.GONE
+                                        bv.visibility = android.view.View.VISIBLE
+                                    }
+                                }
+
+                                override fun onBannerShown(bannerAdView: BannerView) {
+                                    loadingUnityRef[0] = false
+                                    activity.runOnUiThread {
+                                        showingFallback = true
+                                        loaded = true
+                                    }
+                                }
+
+                                override fun onBannerClick(bannerAdView: BannerView) = Unit
+
+                                override fun onBannerFailedToLoad(
+                                    bannerAdView: BannerView,
+                                    errorInfo: BannerErrorInfo
+                                ) {
+                                    loadingUnityRef[0] = false
+                                    android.util.Log.w(
+                                        "AceAds",
+                                        "Unity fallback banner failed (${errorInfo.errorCode}): ${errorInfo.errorMessage}"
+                                    )
+                                    activity.runOnUiThread {
+                                        if (showingFallback) loaded = false
+                                    }
+                                }
+
+                                override fun onBannerLeftApplication(bannerAdView: BannerView) = Unit
+                            }
+                            containerRef[0]?.let { host ->
+                                (bv.parent as? android.view.ViewGroup)?.removeView(bv)
+                                host.addView(
+                                    bv,
+                                    FrameLayout.LayoutParams(
+                                        bannerWidthPx,
+                                        bannerHeightPx,
+                                        Gravity.CENTER
+                                    )
+                                )
+                            }
+                        }
+                    }.getOrNull()
+
+                    if (existing != null) {
+                        loadingUnityRef[0] = true
+                        showingFallback = true
+                        startIoBanner?.visibility = android.view.View.GONE
+                        existing.visibility = android.view.View.VISIBLE
+                        runCatching { existing.load() }.onFailure {
+                            loadingUnityRef[0] = false
+                            android.util.Log.w("AceAds", "Unity fallback banner load threw: ${it.message}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val loadStartIoPrimary: () -> Unit = remember(activity, startIoBanner) {
+        {
+            val curState = UnityAdsManager.state.value
+            val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (isResumed && !curState.interstitialShowing && !curState.rewardedShowing) {
+                if (startIoBanner != null && !loadingStartIoRef[0]) {
+                    loadingStartIoRef[0] = true
+                    showingFallback = false
+                    startIoBanner.visibility = android.view.View.VISIBLE
+                    unityBannerRef[0]?.visibility = android.view.View.GONE
+                    runCatching { startIoBanner.loadAd() }.onFailure {
+                        loadingStartIoRef[0] = false
+                        android.util.Log.w("AceAds", "Start.io banner load threw: ${it.message}")
+                        loadUnityFallback()
+                    }
+                } else if (startIoBanner == null) {
+                    loadUnityFallback()
+                }
+            }
+        }
+    }
+
+    // Trigger a single debounced refresh after VPN connect (POST_CONNECT_REFRESH_DELAY_MS = 2.8s).
+    LaunchedEffect(adState.bannerRefreshTick) {
+        if (adState.bannerRefreshTick > lastRefreshTickRef[0]) {
+            lastRefreshTickRef[0] = adState.bannerRefreshTick
+            if (!loaded && !loadingStartIoRef[0] && !loadingUnityRef[0]) {
+                loadStartIoPrimary()
+            }
+        }
+    }
+
+    DisposableEffect(startIoBanner, lifecycleOwner) {
+        var disposed = false
+
+        val startIoTimeout = Runnable {
+            if (!disposed && loadingStartIoRef[0] && !loaded) {
+                loadingStartIoRef[0] = false
+                android.util.Log.w("AceAds", "Start.io banner timed out — trying Unity Ads fallback")
+                loadUnityFallback()
+            }
+        }
+
+        if (startIoBanner != null) {
+            startIoBanner.setBannerListener(object : BannerListener {
+                override fun onReceiveAd(view: android.view.View) {
+                    loadingStartIoRef[0] = false
+                    mainHandler.removeCallbacks(startIoTimeout)
+                    android.util.Log.d("AceAds", "Start.io banner received")
+                    activity.runOnUiThread {
+                        if (!disposed) {
+                            showingFallback = false
+                            loaded = true
+                            startIoBanner.visibility = android.view.View.VISIBLE
+                            unityBannerRef[0]?.visibility = android.view.View.GONE
+                        }
+                    }
+                }
+
+                override fun onFailedToReceiveAd(view: android.view.View) {
+                    loadingStartIoRef[0] = false
+                    mainHandler.removeCallbacks(startIoTimeout)
+                    android.util.Log.w("AceAds", "Start.io banner no fill — falling back to Unity Ads")
+                    activity.runOnUiThread {
+                        if (!disposed) {
+                            loadUnityFallback()
+                        }
+                    }
+                }
+
+                override fun onImpression(view: android.view.View) = Unit
+                override fun onClick(view: android.view.View) = Unit
+            })
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (showingFallback) {
+                        unityBannerRef[0]?.visibility = android.view.View.VISIBLE
+                    } else {
+                        startIoBanner?.showBanner()
+                    }
+                    if (!loaded && !loadingStartIoRef[0] && !loadingUnityRef[0]) {
+                        mainHandler.postDelayed(startIoTimeout, 12_000L)
+                        loadStartIoPrimary()
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    mainHandler.removeCallbacks(startIoTimeout)
+                    runCatching { startIoBanner?.hideBanner() }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+        // Initial load once attached.
+        if (!loaded && !loadingStartIoRef[0]) {
+            mainHandler.postDelayed(startIoTimeout, 12_000L)
+            loadStartIoPrimary()
+        }
+
+        onDispose {
+            disposed = true
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            mainHandler.removeCallbacks(startIoTimeout)
+            runCatching { startIoBanner?.setBannerListener(null) }
+            runCatching { startIoBanner?.hideBanner() }
+            unityBannerRef[0]?.let { bv ->
+                runCatching { bv.listener = null }
+                runCatching { bv.destroy() }
+            }
+            unityBannerRef[0] = null
+            containerRef[0] = null
+        }
+    }
+
+    val shape = RoundedCornerShape(14.dp)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -253,8 +340,8 @@ fun AceInlineBannerCard(
                         placeable.placeRelative(0, 0)
                     }
                 } else {
-                    // Stay attached and laid out at 320x50dp so Unity finishes loading,
-                    // without reserving blank space or showing a stuck "Loading ad…" card.
+                    // Stay attached at 320x50dp so Start.io/Unity finishes loading
+                    // without reserving blank space or showing a stuck "Loading ad…" box.
                     layout(0, 0) {
                         placeable.placeRelative(0, 0)
                     }
@@ -293,13 +380,20 @@ fun AceInlineBannerCard(
             AndroidView(
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
+                        containerRef[0] = this
                         val params = FrameLayout.LayoutParams(
                             bannerWidthPx,
                             bannerHeightPx,
                             Gravity.CENTER
                         )
-                        (bannerView.parent as? android.view.ViewGroup)?.removeView(bannerView)
-                        addView(bannerView, params)
+                        startIoBanner?.let { banner ->
+                            (banner.parent as? android.view.ViewGroup)?.removeView(banner)
+                            addView(banner, params)
+                        }
+                        unityBannerRef[0]?.let { bv ->
+                            (bv.parent as? android.view.ViewGroup)?.removeView(bv)
+                            addView(bv, params)
+                        }
                     }
                 },
                 modifier = Modifier

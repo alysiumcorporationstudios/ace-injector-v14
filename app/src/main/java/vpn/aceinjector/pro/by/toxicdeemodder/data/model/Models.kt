@@ -437,3 +437,97 @@ data class SecurityReportItem(
     val detail: String,
     val passed: Boolean
 )
+
+/**
+ * Server-pushed announcement pulled from Supabase `public.announcements`.
+ * Supports optional hero image URL plus dynamic buttons (OK, Visit, Close)
+ * depending on the announcement fields/placeholders.
+ */
+data class Announcement(
+    val id: Long,
+    val title: String,
+    val body: String,
+    val imageUrl: String = "",
+    val badge: String = "ANNOUNCEMENT",
+    val showOk: Boolean = true,
+    val okLabel: String = "OK",
+    val visitUrl: String = "",
+    val visitLabel: String = "Visit",
+    val showClose: Boolean = true,
+    val dismissible: Boolean = true,
+    val targetPlan: String = "all", // all | free | premium
+    val minVersionCode: Int = 0,
+    val priority: Int = 0,
+    val expiresAtMs: Long = 0L,
+    val createdAtMs: Long = 0L
+) {
+    val hasValidVisitUrl: Boolean
+        get() = visitUrl.startsWith("https://", ignoreCase = true) ||
+            visitUrl.startsWith("http://", ignoreCase = true)
+
+    val hasValidImageUrl: Boolean
+        get() = imageUrl.startsWith("https://", ignoreCase = true)
+
+    fun isEligible(
+        isPremium: Boolean,
+        versionCode: Int,
+        dismissedIds: Set<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (id.toString() in dismissedIds) return false
+        if (expiresAtMs > 0L && expiresAtMs <= nowMs) return false
+        if (minVersionCode > 0 && versionCode < minVersionCode) return false
+        return when (targetPlan.lowercase()) {
+            "premium" -> isPremium
+            "free" -> !isPremium
+            else -> true
+        }
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject, parseIso: (String) -> Long = { 0L }): Announcement? {
+            val id = o.optLong("id", 0L)
+            val title = o.optString("title", "").trim()
+            val body = o.optString("body", "").trim()
+            if (id <= 0L || (title.isBlank() && body.isBlank())) return null
+
+            val rawVisitUrl = o.optString("visit_url", o.optString("action_url", "")).trim()
+                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+            val rawImageUrl = o.optString("image_url", "").trim()
+                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+            val rawOkLabel = o.optString("primary_button_label", o.optString("ok_label", "")).trim()
+                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+            val rawVisitLabel = o.optString("visit_button_label", o.optString("visit_label", "")).trim()
+                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+            val hasExplicitShowOk = o.has("show_ok")
+            val showOk = if (hasExplicitShowOk) {
+                o.optBoolean("show_ok", true)
+            } else {
+                rawOkLabel.isNotBlank() || rawVisitUrl.isBlank() || o.optBoolean("show_close", true)
+            }
+            val rawBadge = o.optString("badge", "ANNOUNCEMENT").trim()
+                .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                .ifBlank { "ANNOUNCEMENT" }
+
+            return Announcement(
+                id = id,
+                title = title.ifBlank { "Announcement" },
+                body = body,
+                imageUrl = rawImageUrl,
+                badge = rawBadge,
+                showOk = showOk,
+                okLabel = rawOkLabel.ifBlank { "OK" },
+                visitUrl = rawVisitUrl,
+                visitLabel = rawVisitLabel.ifBlank { "Visit" },
+                showClose = o.optBoolean("show_close", true),
+                dismissible = o.optBoolean("dismissible", true),
+                targetPlan = o.optString("target_plan", "all").trim().lowercase().ifBlank { "all" },
+                minVersionCode = o.optInt("min_version_code", 0),
+                priority = o.optInt("priority", 0),
+                expiresAtMs = parseIso(o.optString("expires_at", "")),
+                createdAtMs = parseIso(o.optString("created_at", ""))
+            )
+        }
+    }
+}
+

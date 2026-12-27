@@ -9,3 +9,14 @@
 -keepattributes SourceFile,LineNumberTable
 -dontwarn org.ietf.jgss.**
 -dontwarn java.lang.management.**
+
+# Start.io (primary ad network)
+-keep class com.startapp.** { *; }
+-dontwarn com.startapp.**
+-keepattributes Exceptions, InnerClasses, Signature, Deprecated, SourceFile, LineNumberTable, *Annotation*, EnclosingMethod
+-dontwarn android.webkit.JavascriptInterface
+
+# Standalone Unity Ads (fallback only)
+-keep class com.unity3d.ads.** { *; }
+-keep class com.unity3d.services.** { *; }
+-dontwarn com.unity3d.**

@@ -115,10 +115,79 @@ public class NotificationPollService extends JobService {
             }
             NotificationsRepo.setLastNotifiedId(context,
                     fresh.get(fresh.size() - 1).id);
+
+            boolean sawCommunityInNotifications = false;
+            for (NotificationsRepo.Item item : items) {
+                if ("community".equalsIgnoreCase(item.type)) {
+                    sawCommunityInNotifications = true;
+                    break;
+                }
+            }
+            if (!sawCommunityInNotifications) {
+                try {
+                    checkNewCommunityPostsBlocking(context);
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
-    private static String channelFor(String type) {
+    /**
+     * Fallback poller for new community posts when the Supabase trigger
+     * (`public.feedback` -> `public.notifications`) has not been installed yet.
+     */
+    private static void checkNewCommunityPostsBlocking(final Context context) throws Exception {
+        if (!NotificationsRepo.channelOn(context, "community")) return;
+        org.json.JSONObject body = new org.json.JSONObject();
+        body.put("p_limit", 10);
+        body.put("p_before_id", org.json.JSONObject.NULL);
+        body.put("p_category", org.json.JSONObject.NULL);
+        Object res = AceApi.rpc("get_feedback_feed", body, context);
+        if (!(res instanceof org.json.JSONArray)) return;
+        org.json.JSONArray arr = (org.json.JSONArray) res;
+        if (arr.length() == 0) return;
+
+        long cursor = NotificationsRepo.lastNotifiedCommunityId(context);
+        long newest = 0;
+        java.util.List<org.json.JSONObject> fresh = new java.util.ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            long id = o.optLong("id", 0);
+            if (id > newest) newest = id;
+            if (id > cursor && !o.optBoolean("is_mine", false)) {
+                fresh.add(o);
+            }
+        }
+        if (cursor == 0 && !NotificationsRepo.communityCursorReady(context)) {
+            NotificationsRepo.setLastNotifiedCommunityId(context, newest);
+            return;
+        }
+        if (fresh.isEmpty()) return;
+        java.util.Collections.reverse(fresh);
+        int posted = 0;
+        for (org.json.JSONObject post : fresh) {
+            if (posted >= 3) break;
+            String author = post.optString("username", "Member").trim();
+            if (author.isEmpty()) author = "Member";
+            String category = post.optString("category", "post").trim();
+            String msg = post.optString("body", "").trim();
+            if (msg.length() > 140) msg = msg.substring(0, 137) + "...";
+            boolean shown = LiveNotifications.postTo(
+                    context,
+                    LiveNotifications.CHANNEL_COMMUNITY,
+                    "New community " + category + " by " + author,
+                    msg.isEmpty() ? "Tap to view in Community." : msg,
+                    "aceinjector://community?post_id=" + post.optLong("id", 0),
+                    vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class
+            );
+            if (shown) posted++;
+        }
+        NotificationsRepo.setLastNotifiedCommunityId(context, newest);
+    }
+
+    public static String channelFor(String type) {
+        if (type == null) return LiveNotifications.CHANNEL_UPDATES;
         switch (type) {
             case "account":
                 return LiveNotifications.CHANNEL_ACCOUNT;
@@ -127,6 +196,8 @@ public class NotificationPollService extends JobService {
             case "server":
             case "alert":
                 return LiveNotifications.CHANNEL_SERVERS;
+            case "community":
+                return LiveNotifications.CHANNEL_COMMUNITY;
             default:
                 return LiveNotifications.CHANNEL_UPDATES;
         }

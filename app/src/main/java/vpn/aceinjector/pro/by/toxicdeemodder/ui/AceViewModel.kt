@@ -15,6 +15,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.data.core.RealEngineBridge
 import vpn.aceinjector.pro.by.toxicdeemodder.data.core.V2RayLinkParser
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ExportConfigOptions
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.AccountProfile
+import vpn.aceinjector.pro.by.toxicdeemodder.data.model.Announcement
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.ChatMessage
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.CommunityPost
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.ConnectSchedule
@@ -37,6 +38,9 @@ import vpn.aceinjector.pro.by.toxicdeemodder.service.NotificationHelper
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AccentOption
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AppFontOption
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.NightModeOption
+import vpn.aceinjector.pro.by.toxicdeemodder.util.AppIconHelper
+import vpn.aceinjector.pro.by.toxicdeemodder.util.AppIconOption
+import vpn.aceinjector.pro.by.toxicdeemodder.util.DeviceAlertEvaluator
 import com.nusantara.injector.account.AccountManager
 import com.nusantara.injector.account.ConnectionTimeManager
 import com.nusantara.injector.adapter.LogsAdapter
@@ -109,7 +113,10 @@ data class AceUiState(
     val updateDismissedOptional: Boolean = false,
     val serverPickerUnlocked: Boolean = false,
     val savedOfflineTweaks: List<ServerEntry> = emptyList(),
-    val walkthroughReplayTick: Int = 0
+    val walkthroughReplayTick: Int = 0,
+    val activeAnnouncement: Announcement? = null,
+    val pendingNewDeviceAlert: DeviceInfo? = null,
+    val showDeviceRemovedDialog: Boolean = false
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -144,6 +151,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     private val _openRouteRequest = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val openRouteRequest: SharedFlow<String> = _openRouteRequest.asSharedFlow()
 
+    private val _interstitialRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val interstitialRequest: SharedFlow<Unit> = _interstitialRequest.asSharedFlow()
+
     private var trafficJob: Job? = null
     private var cooldownJob: Job? = null
     private var notifPollJob: Job? = null
@@ -158,7 +168,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     private var sessionCountedInUsage = false
     private var lastUsageFlushMs = 0L
     private var lastVersionCheckMs = 0L
+    private var lastAnnouncementCheckMs = 0L
+    private var lastDeviceAlertCheckMs = 0L
     private val viewedPostIds = mutableSetOf<Long>()
+    private var cachedAnnouncements: List<Announcement> = emptyList()
 
     private val coreStateListener = SkStatus.StateListener { _, logMessage, _, level, _ ->
         val mapped = RealEngineBridge.mapStatus(level)
@@ -240,6 +253,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         startForegroundNotifPolling()
         if (supabase.isConfigured) {
             checkForAppUpdate(manual = false)
+            checkAnnouncementsQuietly(force = true)
+            if (AccountManager.isAuthenticated(application)) {
+                checkDevicesForAlerts(force = true)
+            }
         }
     }
 
@@ -261,6 +278,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         val s = _state.value.settings
         val acct = _state.value.account
         if (s.onboarded && !acct.isPremium && s.adConsentDecided) {
+            UnityAdsManager.onAppForegrounded()
             UnityAdsManager.ensureReady(
                 context = getApplication(),
                 consentGranted = s.adConsentGranted,
@@ -274,7 +292,15 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             if (now - lastVersionCheckMs > 5 * 60_000L || _state.value.versionInfo?.updateBlocked == true) {
                 checkForAppUpdate(manual = false)
             }
+            checkAnnouncementsQuietly(force = false)
+            if (AccountManager.isAuthenticated(getApplication())) {
+                checkDevicesForAlerts(force = false)
+            }
         }
+    }
+
+    fun onAppBackgrounded() {
+        UnityAdsManager.onAppBackgrounded()
     }
 
     fun checkForAppUpdate(manual: Boolean) {
@@ -366,6 +392,44 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun pickNextEligibleAnnouncement(list: List<Announcement>): Announcement? {
+        val isPremium = _state.value.account.isPremium
+        val dismissed = prefs.dismissedAnnouncementIds()
+        val now = System.currentTimeMillis()
+        return list.firstOrNull {
+            it.isEligible(
+                isPremium = isPremium,
+                versionCode = vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig.VERSION_CODE,
+                dismissedIds = dismissed,
+                nowMs = now
+            )
+        }
+    }
+
+    fun checkAnnouncementsQuietly(force: Boolean = false) {
+        if (!supabase.isConfigured) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastAnnouncementCheckMs < 2 * 60_000L) return
+        lastAnnouncementCheckMs = now
+        viewModelScope.launch {
+            val res = supabase.fetchActiveAnnouncements()
+            if (res.isSuccess) {
+                cachedAnnouncements = res.getOrThrow()
+                val current = _state.value.activeAnnouncement
+                if (current == null || current.id.toString() in prefs.dismissedAnnouncementIds()) {
+                    _state.update { it.copy(activeAnnouncement = pickNextEligibleAnnouncement(cachedAnnouncements)) }
+                }
+            }
+        }
+    }
+
+    fun dismissAnnouncement(announcement: Announcement) {
+        prefs.dismissAnnouncement(announcement.id)
+        val remaining = cachedAnnouncements.filterNot { it.id == announcement.id }
+        cachedAnnouncements = remaining
+        _state.update { it.copy(activeAnnouncement = pickNextEligibleAnnouncement(remaining)) }
+    }
+
     override fun onCleared() {
         flushActiveSessionUsage(force = true)
         super.onCleared()
@@ -389,6 +453,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             TrafficMonitor.beginSession()
             startTrafficMonitorLoop()
             emitToast("Connected (${_state.value.settings.tunnelMethod.shortLabel})")
+            if (!_state.value.account.isPremium && _state.value.settings.adConsentDecided) {
+                _interstitialRequest.tryEmit(Unit)
+            }
         } else if (mapped == ConnectionState.DISCONNECTED && prev != ConnectionState.DISCONNECTED) {
             flushActiveSessionUsage(force = true)
             stopTrafficMonitorLoop()
@@ -1394,6 +1461,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     fun handleOAuthCallback(uri: Uri) {
         viewModelScope.launch {
             val res = supabase.completeOAuthCallback(uri)
+            if (res.isSuccess) {
+                prefs.clearDeviceBaseline()
+                checkDevicesForAlerts(force = true)
+            }
             syncPrefsState()
             emitToast(res.getOrElse { it.message ?: "Sign-in failed" })
         }
@@ -1422,7 +1493,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         viewModelScope.launch {
+            prefs.clearDeviceBaseline()
             supabase.logout()
+            _state.update { it.copy(devices = emptyList(), pendingNewDeviceAlert = null) }
             syncPrefsState()
             emitToast("Signed out")
         }
@@ -1432,21 +1505,141 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = supabase.fetchDevices()
             if (res.isSuccess) {
-                _state.update { it.copy(devices = res.getOrThrow()) }
+                val list = res.getOrThrow()
+                _state.update { it.copy(devices = list) }
+                evaluateDevicesForAlerts(list)
+            }
+        }
+    }
+
+    fun checkDevicesForAlerts(force: Boolean = false) {
+        if (!supabase.isConfigured || !AccountManager.isAuthenticated(getApplication())) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastDeviceAlertCheckMs < 60_000L) return
+        lastDeviceAlertCheckMs = now
+        refreshDevices()
+    }
+
+    private fun evaluateDevicesForAlerts(devices: List<DeviceInfo>) {
+        if (!AccountManager.isAuthenticated(getApplication())) return
+        val isPremium = _state.value.account.isPremium
+        val alertEnabled = _state.value.settings.newDeviceAlertEnabled
+        val evaluation = DeviceAlertEvaluator.evaluate(
+            isPremium = isPremium,
+            alertEnabled = alertEnabled,
+            baselineSeeded = prefs.isDeviceBaselineSeeded(),
+            knownDeviceIds = prefs.knownDeviceIds(),
+            serverDevices = devices,
+            currentDeviceId = supabase.currentDeviceId()
+        )
+        if (evaluation.shouldPersistBaseline) {
+            prefs.saveKnownDeviceIds(evaluation.updatedKnownIds, seeded = true)
+        }
+        if (evaluation.currentDeviceRevoked) {
+            handleRemoteDeviceRevocation()
+            return
+        }
+        if (evaluation.newlyAddedDevice != null && _state.value.pendingNewDeviceAlert == null) {
+            _state.update { it.copy(pendingNewDeviceAlert = evaluation.newlyAddedDevice) }
+            NotificationHelper.postAlert(
+                getApplication(),
+                9905,
+                "New device sign-in detected",
+                "${evaluation.newlyAddedDevice.name.ifBlank { "Another device" }} signed in to your ACE Premium account."
+            )
+        }
+    }
+
+    private fun handleRemoteDeviceRevocation() {
+        if (_state.value.connectionState.isActive) {
+            stopConnection("Device removed from account")
+        }
+        viewModelScope.launch {
+            prefs.clearDeviceBaseline()
+            supabase.logout()
+            syncPrefsState()
+            _state.update {
+                it.copy(
+                    devices = emptyList(),
+                    pendingNewDeviceAlert = null,
+                    showDeviceRemovedDialog = true
+                )
+            }
+        }
+    }
+
+    fun dismissDeviceRemovedDialog() {
+        _state.update { it.copy(showDeviceRemovedDialog = false) }
+    }
+
+    fun keepNewDeviceAlert(device: DeviceInfo) {
+        val next = prefs.knownDeviceIds() + device.id
+        prefs.saveKnownDeviceIds(next, seeded = true)
+        _state.update { it.copy(pendingNewDeviceAlert = null) }
+        emitToast("Device marked as trusted")
+    }
+
+    fun removeNewDeviceAndDisconnect(device: DeviceInfo) {
+        viewModelScope.launch {
+            val res = supabase.removeDevice(device.id)
+            if (res.isSuccess) {
+                if (_state.value.connectionState.isActive) {
+                    stopConnection("Disconnected after removing unrecognized device")
+                }
+                val remaining = _state.value.devices.filterNot { it.id == device.id }
+                prefs.saveKnownDeviceIds(
+                    prefs.knownDeviceIds() - device.id,
+                    seeded = prefs.isDeviceBaselineSeeded()
+                )
+                _state.update { it.copy(devices = remaining, pendingNewDeviceAlert = null) }
+                refreshDevices()
+                emitToast("Device removed & tunnel disconnected")
+            } else {
+                emitToast(res.exceptionOrNull()?.message ?: "Could not remove device")
             }
         }
     }
 
     fun removeDevice(deviceId: String) {
+        val isCurrent = deviceId == supabase.currentDeviceId()
         viewModelScope.launch {
             val res = supabase.removeDevice(deviceId)
             if (res.isSuccess) {
-                refreshDevices()
-                emitToast("Device removed")
+                if (isCurrent) {
+                    handleRemoteDeviceRevocation()
+                } else {
+                    prefs.saveKnownDeviceIds(
+                        prefs.knownDeviceIds() - deviceId,
+                        seeded = prefs.isDeviceBaselineSeeded()
+                    )
+                    refreshDevices()
+                    emitToast("Device removed")
+                }
             } else {
                 emitToast(res.exceptionOrNull()?.message ?: "Could not remove device")
             }
         }
+    }
+
+    fun setNewDeviceAlertEnabled(enabled: Boolean): Boolean {
+        if (!requirePremium("New device sign-in alerts")) return false
+        prefs.setNewDeviceAlertEnabled(enabled)
+        syncPrefsState()
+        emitToast(if (enabled) "New device alerts enabled" else "New device alerts paused")
+        return true
+    }
+
+    fun setAppIcon(option: AppIconOption): Boolean {
+        if (!requirePremium("Custom app icons")) return false
+        val ok = AppIconHelper.applyIcon(getApplication(), option)
+        if (ok) {
+            prefs.setSelectedAppIcon(option.id)
+            syncPrefsState()
+            emitToast("App icon changed to ${option.label}. Launcher updates shortly.")
+        } else {
+            emitToast("Could not update launcher icon on this device")
+        }
+        return ok
     }
 
     // ---- Appearance & Settings (Premium gates enforced by AccountManager/EntitlementGuard) ----

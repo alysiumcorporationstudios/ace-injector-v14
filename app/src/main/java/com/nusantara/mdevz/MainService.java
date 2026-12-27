@@ -497,7 +497,7 @@ public class MainService extends Service implements SkStatus.StateListener {
             Settings.bTUNNEL_TYPE_SSH_DIRECT) != Settings.bTUNNEL_TYPE_V2RAY) {
           try {
             vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
-                .schedulePostConnectRefresh(getApplicationContext(), 1500L);
+                .schedulePostConnectRefresh(getApplicationContext());
           } catch (Throwable ignored) {
           }
         }

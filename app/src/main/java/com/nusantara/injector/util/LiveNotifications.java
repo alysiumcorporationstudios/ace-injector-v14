@@ -42,6 +42,7 @@ public final class LiveNotifications {
     public static final String CHANNEL_OFFERS = "ace_offers";
     public static final String CHANNEL_KILL_SWITCH = "ace_kill_switch";
     public static final String CHANNEL_SCHEDULES = "ace_schedules";
+    public static final String CHANNEL_COMMUNITY = "ace_community";
     private static final String SEEN_KEY = "notify_seen_ids";
     private static final int MAX_SEEN = 120;
 
@@ -151,8 +152,11 @@ public final class LiveNotifications {
         } else {
             open = new android.content.Intent(context,
                     target == null ? vpn.aceinjector.pro.by.toxicdeemodder.MainActivity.class : target);
+            if (link != null && link.startsWith("aceinjector://community")) {
+                open.putExtra("ace_open_route", "community");
+            }
         }
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -179,6 +183,7 @@ public final class LiveNotifications {
         if (CHANNEL_UPDATES.equals(id)) return "Updates";
         if (CHANNEL_KILL_SWITCH.equals(id)) return "Kill switch";
         if (CHANNEL_SCHEDULES.equals(id)) return "Schedules";
+        if (CHANNEL_COMMUNITY.equals(id)) return "Community";
         return "ACE Injector news";
     }
 

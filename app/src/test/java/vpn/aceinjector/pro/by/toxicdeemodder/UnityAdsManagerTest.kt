@@ -4,11 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
-import com.unity3d.ads.IUnityAdsInitializationListener
-import com.unity3d.ads.IUnityAdsLoadListener
-import com.unity3d.ads.IUnityAdsShowListener
-import com.unity3d.ads.UnityAds
-import com.unity3d.ads.UnityAdsShowOptions
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +16,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.AdsSdkBackend
+import vpn.aceinjector.pro.by.toxicdeemodder.ads.NetworkAdCallback
+import vpn.aceinjector.pro.by.toxicdeemodder.ads.NetworkInitCallback
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
 import java.util.concurrent.TimeUnit
 
@@ -28,60 +25,129 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [36])
 class UnityAdsManagerTest {
 
-    private class FakeAdsBackend : AdsSdkBackend {
-        var sdkInitialized = false
-        var initCalls = 0
+    private class FakeStartIoUnityBackend : AdsSdkBackend {
         var lastConsentGranted: Boolean? = null
-        var lastInitListener: IUnityAdsInitializationListener? = null
-        val loadListeners = mutableMapOf<String, IUnityAdsLoadListener>()
-        val loadCalls = mutableMapOf<String, Int>()
-        var lastShowPlacement: String? = null
-        var lastShowListener: IUnityAdsShowListener? = null
-        var showCalls = 0
 
-        override fun isInitialized(): Boolean = sdkInitialized
+        var startIoInitCalls = 0
+        var lastStartIoAppId: String? = null
+        var lastStartIoTestAds: Boolean? = null
+        var lastStartIoInitCb: NetworkInitCallback? = null
+
+        var startIoInterstitialLoadCalls = 0
+        var startIoInterstitialReady = false
+        var startIoInterstitialShowCalls = 0
+        var startIoInterstitialClearCalls = 0
+        var lastStartIoInterstitialLoadCb: NetworkAdCallback? = null
+        var lastStartIoInterstitialShowCb: NetworkAdCallback? = null
+
+        var startIoRewardedLoadCalls = 0
+        var startIoRewardedReady = false
+        var startIoRewardedShowCalls = 0
+        var lastStartIoRewardedLoadCb: NetworkAdCallback? = null
+        var lastStartIoRewardedShowCb: NetworkAdCallback? = null
+
+        var unityInitCalls = 0
+        var unityInitialized = false
+        var lastUnityInitCb: NetworkInitCallback? = null
+
+        var unityInterstitialLoadCalls = 0
+        var unityInterstitialReady = false
+        var unityInterstitialShowCalls = 0
+        var lastUnityInterstitialLoadCb: NetworkAdCallback? = null
+        var lastUnityInterstitialShowCb: NetworkAdCallback? = null
+
+        var unityRewardedLoadCalls = 0
+        var unityRewardedReady = false
+        var unityRewardedShowCalls = 0
+        var lastUnityRewardedLoadCb: NetworkAdCallback? = null
+        var lastUnityRewardedShowCb: NetworkAdCallback? = null
 
         override fun applyPrivacyConsent(context: Context, granted: Boolean) {
             lastConsentGranted = granted
         }
 
-        override fun initialize(
-            context: Context,
-            gameId: String,
-            testMode: Boolean,
-            listener: IUnityAdsInitializationListener
-        ) {
-            initCalls++
-            lastInitListener = listener
+        override fun initStartIo(context: Context, appId: String, testAds: Boolean, callback: NetworkInitCallback) {
+            startIoInitCalls++
+            lastStartIoAppId = appId
+            lastStartIoTestAds = testAds
+            lastStartIoInitCb = callback
         }
 
-        override fun load(placementId: String, listener: IUnityAdsLoadListener) {
-            loadCalls[placementId] = (loadCalls[placementId] ?: 0) + 1
-            loadListeners[placementId] = listener
+        override fun loadStartIoInterstitial(context: Context, callback: NetworkAdCallback) {
+            startIoInterstitialLoadCalls++
+            lastStartIoInterstitialLoadCb = callback
         }
 
-        override fun show(
-            activity: Activity,
-            placementId: String,
-            options: UnityAdsShowOptions,
-            listener: IUnityAdsShowListener
-        ) {
-            showCalls++
-            lastShowPlacement = placementId
-            lastShowListener = listener
+        override fun isStartIoInterstitialReady(): Boolean = startIoInterstitialReady
+
+        override fun showStartIoInterstitial(activity: Activity, callback: NetworkAdCallback) {
+            startIoInterstitialShowCalls++
+            lastStartIoInterstitialShowCb = callback
+        }
+
+        override fun clearStartIoInterstitial() {
+            startIoInterstitialClearCalls++
+            startIoInterstitialReady = false
+        }
+
+        override fun loadStartIoRewarded(context: Context, callback: NetworkAdCallback) {
+            startIoRewardedLoadCalls++
+            lastStartIoRewardedLoadCb = callback
+        }
+
+        override fun isStartIoRewardedReady(): Boolean = startIoRewardedReady
+
+        override fun showStartIoRewarded(activity: Activity, callback: NetworkAdCallback) {
+            startIoRewardedShowCalls++
+            lastStartIoRewardedShowCb = callback
+        }
+
+        override fun clearStartIoRewarded() {
+            startIoRewardedReady = false
+        }
+
+        override fun initUnityFallback(context: Context, gameId: String, testMode: Boolean, callback: NetworkInitCallback) {
+            unityInitCalls++
+            lastUnityInitCb = callback
+        }
+
+        override fun isUnityFallbackInitialized(): Boolean = unityInitialized
+
+        override fun loadUnityInterstitial(placementId: String, callback: NetworkAdCallback) {
+            unityInterstitialLoadCalls++
+            lastUnityInterstitialLoadCb = callback
+        }
+
+        override fun isUnityInterstitialReady(): Boolean = unityInterstitialReady
+
+        override fun showUnityInterstitial(activity: Activity, placementId: String, callback: NetworkAdCallback) {
+            unityInterstitialShowCalls++
+            lastUnityInterstitialShowCb = callback
+        }
+
+        override fun loadUnityRewarded(placementId: String, callback: NetworkAdCallback) {
+            unityRewardedLoadCalls++
+            lastUnityRewardedLoadCb = callback
+        }
+
+        override fun isUnityRewardedReady(): Boolean = unityRewardedReady
+
+        override fun showUnityRewarded(activity: Activity, placementId: String, callback: NetworkAdCallback) {
+            unityRewardedShowCalls++
+            lastUnityRewardedShowCb = callback
         }
     }
 
     private lateinit var context: Context
     private lateinit var activity: Activity
-    private lateinit var fake: FakeAdsBackend
+    private lateinit var fake: FakeStartIoUnityBackend
     private var nowMs = 1_000_000L
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        fake = FakeAdsBackend()
+        fake = FakeStartIoUnityBackend()
         nowMs = 1_000_000L
         UnityAdsManager.resetForTesting(fake)
         UnityAdsManager.clockMs = { nowMs }
@@ -93,177 +159,168 @@ class UnityAdsManagerTest {
     }
 
     @Test
-    fun `initialize succeeds and preloads rewarded and interstitial`() {
+    fun `build config carries StartIO primary app id and Unity fallback defaults`() {
+        assertEquals("211636576", BuildConfig.STARTIO_APP_ID)
+        assertEquals("6143657", BuildConfig.UNITY_GAME_ID)
+        assertEquals("Banner_Android", BuildConfig.UNITY_BANNER_ID)
+        assertEquals("Interstitial_Android", BuildConfig.UNITY_INTERSTITIAL_ID)
+        assertEquals("StateCraft", BuildConfig.UNITY_REWARDED_ID)
+        assertTrue(BuildConfig.ASPIRE_AI_URL.isNotBlank())
+        assertTrue(BuildConfig.POLAR_CHECKOUT_URL.isNotBlank())
+        assertTrue(BuildConfig.POLAR_PORTAL_URL.isNotBlank())
+    }
+
+    @Test
+    fun `initialize configures StartIO with testAds tied to DEBUG and propagates consent`() {
         UnityAdsManager.initialize(context, consentGranted = true)
         assertEquals(true, fake.lastConsentGranted)
-        assertTrue(UnityAdsManager.state.value.initializing)
-        assertFalse(UnityAdsManager.state.value.initialized)
+        assertEquals("211636576", fake.lastStartIoAppId)
+        assertEquals(BuildConfig.DEBUG, fake.lastStartIoTestAds)
+        assertEquals(1, fake.startIoInitCalls)
+        assertEquals(0, fake.unityInitCalls)
 
-        fake.sdkInitialized = true
-        fake.lastInitListener?.onInitializationComplete()
-        assertTrue(UnityAdsManager.state.value.initialized)
-        assertFalse(UnityAdsManager.state.value.initializing)
+        fake.lastStartIoInitCb?.onInitSuccess()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
 
-        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
-        assertEquals(1, fake.loadCalls[UnityAdsManager.REWARDED_PLACEMENT_ID])
-        assertEquals(1, fake.loadCalls[UnityAdsManager.INTERSTITIAL_PLACEMENT_ID])
+        assertTrue(UnityAdsManager.state.value.startIoInitialized)
+        assertEquals("startio", UnityAdsManager.state.value.activeNetwork)
+        assertEquals(1, fake.startIoInterstitialLoadCalls)
+        assertEquals(0, fake.unityInterstitialLoadCalls)
     }
 
     @Test
-    fun `init watchdog recovers from hanging SDK initialization and retries`() {
-        UnityAdsManager.initialize(context, consentGranted = false)
-        assertEquals(1, fake.initCalls)
-        assertTrue(UnityAdsManager.state.value.initializing)
-
-        // Advance past INIT_TIMEOUT_MS (15s) without callback
-        shadowOf(Looper.getMainLooper()).idleFor(UnityAdsManager.INIT_TIMEOUT_MS + 100L, TimeUnit.MILLISECONDS)
-        assertFalse(UnityAdsManager.state.value.initializing)
-        assertEquals(1, UnityAdsManager.state.value.initRetryCount)
-
-        // Advance past first retry backoff (5s)
-        shadowOf(Looper.getMainLooper()).idleFor(5_100L, TimeUnit.MILLISECONDS)
-        assertEquals(2, fake.initCalls)
-    }
-
-    @Test
-    fun `rewarded load timeout clears loading flag and auto-retries`() {
+    fun `interstitial falls back to Unity Ads when StartIO has no fill and caps retry at 1 after 30s`() {
+        fake.unityInitialized = true
         UnityAdsManager.initialize(context, consentGranted = true)
-        fake.sdkInitialized = true
-        fake.lastInitListener?.onInitializationComplete()
-        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        fake.lastStartIoInitCb?.onInitSuccess()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        assertEquals(1, fake.startIoInterstitialLoadCalls)
 
-        assertTrue(UnityAdsManager.state.value.rewardedLoading)
-        assertEquals(1, fake.loadCalls[UnityAdsManager.REWARDED_PLACEMENT_ID])
+        // Start.io no fill -> falls back to Unity Ads interstitial
+        fake.lastStartIoInterstitialLoadCb?.onAdLoadFailed("204 no fill")
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(1, fake.unityInterstitialLoadCalls)
 
-        // Advance past LOAD_TIMEOUT_MS (18s) with no callback
-        shadowOf(Looper.getMainLooper()).idleFor(UnityAdsManager.LOAD_TIMEOUT_MS + 100L, TimeUnit.MILLISECONDS)
-        assertFalse(UnityAdsManager.state.value.rewardedLoading)
-        assertEquals(1, UnityAdsManager.state.value.rewardedRetryCount)
+        // Unity fallback also fails -> schedules at most 1 retry after 30s
+        fake.lastUnityInterstitialLoadCb?.onAdLoadFailed("no fill")
+        shadowOf(Looper.getMainLooper()).idleFor(15_000, TimeUnit.MILLISECONDS)
+        assertEquals(1, fake.startIoInterstitialLoadCalls)
 
-        // Advance past backoff (5s) -> automatic retry fires
-        shadowOf(Looper.getMainLooper()).idleFor(5_100L, TimeUnit.MILLISECONDS)
-        assertEquals(2, fake.loadCalls[UnityAdsManager.REWARDED_PLACEMENT_ID])
+        shadowOf(Looper.getMainLooper()).idleFor(16_000, TimeUnit.MILLISECONDS)
+        assertEquals(2, fake.startIoInterstitialLoadCalls)
+
+        // Second failure cycle must NOT trigger a 3rd Start.io retry
+        fake.lastStartIoInterstitialLoadCb?.onAdLoadFailed("204 no fill")
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        fake.lastUnityInterstitialLoadCb?.onAdLoadFailed("no fill")
+        shadowOf(Looper.getMainLooper()).idleFor(90_000, TimeUnit.MILLISECONDS)
+        assertEquals(2, fake.startIoInterstitialLoadCalls)
     }
 
     @Test
-    fun `tapping rewarded before init queues and auto-plays once loaded`() {
-        var rewarded = false
-        var closed = false
-        val messages = mutableListOf<String>()
+    fun `interstitial prefers StartIO, clears instance after show, respects 90s cooldown, and skips premium`() {
+        UnityAdsManager.initialize(context, consentGranted = true)
+        fake.lastStartIoInitCb?.onInitSuccess()
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
 
-        UnityAdsManager.showRewarded(
-            activity = activity,
-            onRewardEarned = { rewarded = true },
-            onAdClosed = { closed = true },
-            onMessage = { messages += it }
-        )
-
-        assertEquals(1, fake.initCalls)
-        assertTrue(messages.any { it.contains("Preparing video ad", ignoreCase = true) })
-
-        fake.sdkInitialized = true
-        fake.lastInitListener?.onInitializationComplete()
+        fake.startIoInterstitialReady = true
+        fake.lastStartIoInterstitialLoadCb?.onAdLoaded()
         shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
 
-        // Rewarded ad load fires immediately because user is waiting
-        assertEquals(1, fake.loadCalls[UnityAdsManager.REWARDED_PLACEMENT_ID])
-        fake.loadListeners[UnityAdsManager.REWARDED_PLACEMENT_ID]
-            ?.onUnityAdsAdLoaded(UnityAdsManager.REWARDED_PLACEMENT_ID)
+        // Premium skipped
+        UnityAdsManager.showInterstitialIfReady(activity, isPremium = true)
+        assertEquals(0, fake.startIoInterstitialShowCalls)
 
-        // Ad auto-plays immediately!
-        assertEquals(1, fake.showCalls)
-        assertEquals(UnityAdsManager.REWARDED_PLACEMENT_ID, fake.lastShowPlacement)
-        assertTrue(UnityAdsManager.state.value.rewardedShowing)
+        // Free user sees Start.io primary
+        UnityAdsManager.showInterstitialIfReady(activity, isPremium = false)
+        assertEquals(1, fake.startIoInterstitialShowCalls)
+        assertEquals(0, fake.unityInterstitialShowCalls)
 
-        fake.lastShowListener?.onUnityAdsShowComplete(
-            UnityAdsManager.REWARDED_PLACEMENT_ID,
-            UnityAds.UnityAdsShowCompletionState.COMPLETED
-        )
-        assertTrue(rewarded)
-        assertTrue(closed)
-        assertFalse(UnityAdsManager.state.value.rewardedShowing)
+        fake.lastStartIoInterstitialShowCb?.onAdClosed()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertTrue(fake.startIoInterstitialClearCalls >= 1)
+
+        // Reload next interstitial
+        UnityAdsManager.ensureReady(context, consentGranted = true, isPremium = false, isPostConnect = false)
+        fake.startIoInterstitialReady = true
+        fake.lastStartIoInterstitialLoadCb?.onAdLoaded()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+
+        // Blocked inside 90s cooldown
+        nowMs += 45_000L
+        UnityAdsManager.showInterstitialIfReady(activity, isPremium = false)
+        assertEquals(1, fake.startIoInterstitialShowCalls)
+
+        // Allowed after 90s cooldown
+        nowMs += 50_000L
+        UnityAdsManager.showInterstitialIfReady(activity, isPremium = false)
+        assertEquals(2, fake.startIoInterstitialShowCalls)
     }
 
     @Test
-    fun `skipped rewarded video does not grant bonus time`() {
+    fun `rewarded video grants reward strictly on completion and skips when dismissed early`() {
         UnityAdsManager.initialize(context, consentGranted = true)
-        fake.sdkInitialized = true
-        fake.lastInitListener?.onInitializationComplete()
-        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
-        fake.loadListeners[UnityAdsManager.REWARDED_PLACEMENT_ID]
-            ?.onUnityAdsAdLoaded(UnityAdsManager.REWARDED_PLACEMENT_ID)
+        fake.lastStartIoInitCb?.onInitSuccess()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+
+        var rewards = 0
+        var closed = 0
+        val msgs = mutableListOf<String>()
+
+        // Tapping before loaded queues and auto-plays Start.io REWARDED_VIDEO
+        UnityAdsManager.showRewarded(activity, { rewards++ }, { closed++ }, { msgs += it })
+        assertEquals(1, fake.startIoRewardedLoadCalls)
+
+        fake.startIoRewardedReady = true
+        fake.lastStartIoRewardedLoadCb?.onAdLoaded()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(1, fake.startIoRewardedShowCalls)
+
+        // Dismissed without onAdRewarded -> NO reward
+        fake.startIoRewardedReady = false
+        fake.lastStartIoRewardedShowCb?.onAdClosed()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(0, rewards)
+        assertEquals(1, closed)
+        assertTrue(msgs.any { it.contains("skipped", ignoreCase = true) })
+
+        // Now complete the video -> grants reward
+        UnityAdsManager.showRewarded(activity, { rewards++ }, { closed++ }, { msgs += it })
+        fake.startIoRewardedReady = true
+        fake.lastStartIoRewardedLoadCb?.onAdLoaded()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        fake.lastStartIoRewardedShowCb?.onAdRewarded()
+        fake.lastStartIoRewardedShowCb?.onAdClosed()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(1, rewards)
+        assertEquals(2, closed)
+    }
+
+    @Test
+    fun `rewarded video falls back to Unity Ads when StartIO fails to load`() {
+        fake.unityInitialized = true
+        UnityAdsManager.initialize(context, consentGranted = true)
+        fake.lastStartIoInitCb?.onInitSuccess()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
 
         var rewarded = false
-        var closed = false
-        val messages = mutableListOf<String>()
+        UnityAdsManager.showRewarded(activity, { rewarded = true }, {}, {})
+        assertEquals(1, fake.startIoRewardedLoadCalls)
 
-        UnityAdsManager.showRewarded(
-            activity = activity,
-            onRewardEarned = { rewarded = true },
-            onAdClosed = { closed = true },
-            onMessage = { messages += it }
-        )
-        fake.lastShowListener?.onUnityAdsShowComplete(
-            UnityAdsManager.REWARDED_PLACEMENT_ID,
-            UnityAds.UnityAdsShowCompletionState.SKIPPED
-        )
+        // Start.io fails -> automatically loads Unity Ads fallback rewarded video
+        fake.lastStartIoRewardedLoadCb?.onAdLoadFailed("no fill")
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(1, fake.unityRewardedLoadCalls)
 
-        assertFalse(rewarded)
-        assertTrue(closed)
-        assertTrue(messages.any { it.contains("skipped", ignoreCase = true) })
-    }
+        fake.unityRewardedReady = true
+        fake.lastUnityRewardedLoadCb?.onAdLoaded()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertEquals(1, fake.unityRewardedShowCalls)
+        assertEquals("unity_fallback", UnityAdsManager.state.value.activeNetwork)
 
-    @Test
-    fun `interstitial respects cooldown and skips for premium`() {
-        UnityAdsManager.initialize(context, consentGranted = true)
-        fake.sdkInitialized = true
-        fake.lastInitListener?.onInitializationComplete()
-        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS)
-        fake.loadListeners[UnityAdsManager.INTERSTITIAL_PLACEMENT_ID]
-            ?.onUnityAdsAdLoaded(UnityAdsManager.INTERSTITIAL_PLACEMENT_ID)
-
-        // Premium never sees interstitial
-        UnityAdsManager.showInterstitialIfReady(activity, isPremium = true)
-        assertEquals(0, fake.showCalls)
-
-        // First free interstitial shows
-        UnityAdsManager.showInterstitialIfReady(activity, isPremium = false)
-        assertEquals(1, fake.showCalls)
-        fake.lastShowListener?.onUnityAdsShowComplete(
-            UnityAdsManager.INTERSTITIAL_PLACEMENT_ID,
-            UnityAds.UnityAdsShowCompletionState.COMPLETED
-        )
-        fake.loadListeners[UnityAdsManager.INTERSTITIAL_PLACEMENT_ID]
-            ?.onUnityAdsAdLoaded(UnityAdsManager.INTERSTITIAL_PLACEMENT_ID)
-
-        // Inside 90s cooldown -> blocked
-        nowMs += 30_000L
-        UnityAdsManager.showInterstitialIfReady(activity, isPremium = false)
-        assertEquals(1, fake.showCalls)
-
-        // Past 90s cooldown -> allowed again
-        nowMs += 65_000L
-        UnityAdsManager.showInterstitialIfReady(activity, isPremium = false)
-        assertEquals(2, fake.showCalls)
-    }
-
-    @Test
-    fun `ensureReady clears stuck showing flag and triggers banner refresh`() {
-        UnityAdsManager.initialize(context, consentGranted = true)
-        fake.sdkInitialized = true
-        fake.lastInitListener?.onInitializationComplete()
-        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
-        fake.loadListeners[UnityAdsManager.REWARDED_PLACEMENT_ID]
-            ?.onUnityAdsAdLoaded(UnityAdsManager.REWARDED_PLACEMENT_ID)
-
-        UnityAdsManager.showRewarded(activity, {}, {}, {})
-        assertTrue(UnityAdsManager.state.value.rewardedShowing)
-
-        val beforeTick = UnityAdsManager.state.value.bannerRefreshTick
-        nowMs += UnityAdsManager.SHOW_STUCK_TIMEOUT_MS + 1_000L
-        UnityAdsManager.ensureReady(context, consentGranted = true, isPremium = false)
-
-        assertFalse(UnityAdsManager.state.value.rewardedShowing)
-        assertEquals(beforeTick + 1, UnityAdsManager.state.value.bannerRefreshTick)
+        fake.lastUnityRewardedShowCb?.onAdRewarded()
+        fake.lastUnityRewardedShowCb?.onAdClosed()
+        shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+        assertTrue(rewarded)
     }
 }

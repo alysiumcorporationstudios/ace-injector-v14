@@ -842,7 +842,7 @@ public final class AceV2RayBridge {
             Context ctx = appContext;
             if (ctx != null) {
                 vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
-                        .schedulePostConnectRefresh(ctx, 1500L);
+                        .schedulePostConnectRefresh(ctx);
             }
         } catch (Throwable ignored) {
         }

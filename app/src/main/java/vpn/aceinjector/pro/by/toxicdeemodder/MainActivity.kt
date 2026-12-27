@@ -75,9 +75,12 @@ import androidx.navigation.navArgument
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.AceViewModel
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AdPrivacyConsentDialog
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AnnouncementDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ConfigMessageDialog
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.DeviceRemovedDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ImportPasswordDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.LocalWalkthroughController
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.NewDeviceAlertDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.SshCredentialsRequiredDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.WalkthroughOverlay
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.buildAceWalkthroughSteps
@@ -170,8 +173,10 @@ class MainActivity : ComponentActivity() {
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        viewModel.onAppResumed()
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> viewModel.onAppResumed()
+                        Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -185,6 +190,13 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.vpnPermissionRequest.collect { permIntent ->
                     vpnPermLauncher.launch(permIntent)
+                }
+            }
+            LaunchedEffect(lifecycleOwner) {
+                viewModel.interstitialRequest.collect {
+                    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        viewModel.maybeShowInterstitial(this@MainActivity)
+                    }
                 }
             }
 
@@ -247,6 +259,9 @@ class MainActivity : ComponentActivity() {
                     val blockingDialogVisible = mustUpdate ||
                         showOptionalUpdate ||
                         showAdConsent ||
+                        state.showDeviceRemovedDialog ||
+                        state.pendingNewDeviceAlert != null ||
+                        state.activeAnnouncement != null ||
                         state.showSshRequiredDialog ||
                         state.pendingImportRaw != null ||
                         state.pendingConfigMessage != null ||
@@ -301,12 +316,35 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = { viewModel.dismissImportPasswordDialog() },
                                 onSubmit = { pwd -> viewModel.submitImportPassword(pwd) }
                             )
+                        } else if (state.showDeviceRemovedDialog) {
+                            DeviceRemovedDialog(
+                                onDismiss = { viewModel.dismissDeviceRemovedDialog() }
+                            )
+                        } else if (state.pendingNewDeviceAlert != null) {
+                            val dev = state.pendingNewDeviceAlert!!
+                            NewDeviceAlertDialog(
+                                device = dev,
+                                isTunnelActive = state.connectionState.isActive,
+                                onRemoveAndDisconnect = { viewModel.removeNewDeviceAndDisconnect(dev) },
+                                onKeepDevice = { viewModel.keepNewDeviceAlert(dev) }
+                            )
                         } else if (state.pendingConfigMessage != null) {
                             val (msgTitle, msgBody) = state.pendingConfigMessage!!
                             ConfigMessageDialog(
                                 title = msgTitle,
                                 message = msgBody,
                                 onDismiss = { viewModel.dismissConfigMessageDialog() }
+                            )
+                        } else if (state.activeAnnouncement != null) {
+                            val ann = state.activeAnnouncement!!
+                            AnnouncementDialog(
+                                announcement = ann,
+                                onOk = { viewModel.dismissAnnouncement(ann) },
+                                onVisit = { url ->
+                                    viewModel.dismissAnnouncement(ann)
+                                    openExternalUrl(url)
+                                },
+                                onClose = { viewModel.dismissAnnouncement(ann) }
                             )
                         } else if (welcomePending) {
                             WelcomeAboutDialog(

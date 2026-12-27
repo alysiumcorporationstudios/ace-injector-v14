@@ -2,6 +2,7 @@ package vpn.aceinjector.pro.by.toxicdeemodder.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -62,10 +64,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import vpn.aceinjector.pro.by.toxicdeemodder.service.NotificationHelper
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.AceUiState
@@ -82,6 +88,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AceOnGold
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.AppFontOption
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.LocalAceColors
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.theme.NightModeOption
+import vpn.aceinjector.pro.by.toxicdeemodder.util.AppIconOption
 
 @Composable
 fun SettingsScreen(
@@ -428,6 +435,113 @@ fun SettingsScreen(
                                 onClick = { viewModel.setFont(f) },
                                 label = { Text(if (!isPremium && f != AppFontOption.DEFAULT) "${f.label} ★" else f.label) }
                             )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("App icon", style = MaterialTheme.typography.titleSmall)
+                        if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isPremium) {
+                            "Choose your home screen launcher icon."
+                        } else {
+                            "Exclusive Premium icons — upgrade to switch your launcher icon."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppIconOption.entries.forEach { option ->
+                            val isSelected = s.selectedAppIcon.equals(option.id, ignoreCase = true)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        else Color.Transparent
+                                    )
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        if (!viewModel.setAppIcon(option) && !isPremium) {
+                                            onOpenPremium()
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp)
+                                    .testTag("app_icon_option_${option.id}"),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(54.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(option.previewRes),
+                                        contentDescription = option.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(option.backgroundHex))
+                                    )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = "${option.label} active",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    } else if (!isPremium) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(AceGold),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Lock,
+                                                contentDescription = "Premium icon",
+                                                tint = AceOnGold,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = option.label.substringBefore(" "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

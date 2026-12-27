@@ -45,6 +45,11 @@ class AceApplication : Application() {
         runCatching { StatsReporter.init(this) }
         runCatching { NotificationPollService.schedule(this) }
 
+        // Start.io primary ad network initialization (skipped for Premium users)
+        runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager.initStartIoAtStartup(this)
+        }
+
         // Bind connection timer to live SkStatus transitions
         SkStatus.addStateListener { state, _, _, _, _ ->
             runCatching { ConnectionTimeManager.onState(applicationContext, state) }

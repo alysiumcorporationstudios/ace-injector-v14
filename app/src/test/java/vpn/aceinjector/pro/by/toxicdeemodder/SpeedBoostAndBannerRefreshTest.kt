@@ -8,10 +8,6 @@ import com.nusantara.injector.v2ray.AceV2RayBridge
 import com.nusantara.mdevz.config.Settings
 import com.nusantara.mdevz.config.SettingsConstants
 import com.nusantara.mdevz.v2ray.V2RayConfigBuilder
-import com.unity3d.ads.IUnityAdsInitializationListener
-import com.unity3d.ads.IUnityAdsLoadListener
-import com.unity3d.ads.IUnityAdsShowListener
-import com.unity3d.ads.UnityAdsShowOptions
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -26,6 +22,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.AdsSdkBackend
+import vpn.aceinjector.pro.by.toxicdeemodder.ads.NetworkAdCallback
+import vpn.aceinjector.pro.by.toxicdeemodder.ads.NetworkInitCallback
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
 import java.util.concurrent.TimeUnit
 
@@ -34,38 +32,35 @@ import java.util.concurrent.TimeUnit
 class SpeedBoostAndBannerRefreshTest {
 
     private class FakeAdsBackend : AdsSdkBackend {
-        var sdkInitialized = false
         var initCalls = 0
         var lastConsentGranted: Boolean? = null
-        var lastInitListener: IUnityAdsInitializationListener? = null
-        val loadCalls = mutableMapOf<String, Int>()
-
-        override fun isInitialized(): Boolean = sdkInitialized
+        var lastInitCallback: NetworkInitCallback? = null
 
         override fun applyPrivacyConsent(context: Context, granted: Boolean) {
             lastConsentGranted = granted
         }
 
-        override fun initialize(
-            context: Context,
-            gameId: String,
-            testMode: Boolean,
-            listener: IUnityAdsInitializationListener
-        ) {
+        override fun initStartIo(context: Context, appId: String, testAds: Boolean, callback: NetworkInitCallback) {
             initCalls++
-            lastInitListener = listener
+            lastInitCallback = callback
         }
 
-        override fun load(placementId: String, listener: IUnityAdsLoadListener) {
-            loadCalls[placementId] = (loadCalls[placementId] ?: 0) + 1
-        }
-
-        override fun show(
-            activity: Activity,
-            placementId: String,
-            options: UnityAdsShowOptions,
-            listener: IUnityAdsShowListener
-        ) = Unit
+        override fun loadStartIoInterstitial(context: Context, callback: NetworkAdCallback) = Unit
+        override fun isStartIoInterstitialReady(): Boolean = false
+        override fun showStartIoInterstitial(activity: Activity, callback: NetworkAdCallback) = Unit
+        override fun clearStartIoInterstitial() = Unit
+        override fun loadStartIoRewarded(context: Context, callback: NetworkAdCallback) = Unit
+        override fun isStartIoRewardedReady(): Boolean = false
+        override fun showStartIoRewarded(activity: Activity, callback: NetworkAdCallback) = Unit
+        override fun clearStartIoRewarded() = Unit
+        override fun initUnityFallback(context: Context, gameId: String, testMode: Boolean, callback: NetworkInitCallback) = Unit
+        override fun isUnityFallbackInitialized(): Boolean = false
+        override fun loadUnityInterstitial(placementId: String, callback: NetworkAdCallback) = Unit
+        override fun isUnityInterstitialReady(): Boolean = false
+        override fun showUnityInterstitial(activity: Activity, placementId: String, callback: NetworkAdCallback) = Unit
+        override fun loadUnityRewarded(placementId: String, callback: NetworkAdCallback) = Unit
+        override fun isUnityRewardedReady(): Boolean = false
+        override fun showUnityRewarded(activity: Activity, placementId: String, callback: NetworkAdCallback) = Unit
     }
 
     private lateinit var context: Context
@@ -265,26 +260,26 @@ class SpeedBoostAndBannerRefreshTest {
             .edit().putBoolean("ad_consent_granted", true).commit()
 
         val initialTick = UnityAdsManager.state.value.bannerRefreshTick
-        UnityAdsManager.schedulePostConnectRefresh(context, 1_500L)
+        UnityAdsManager.schedulePostConnectRefresh(context)
 
-        // Has not fired yet before the 1.5s route-settlement delay.
-        shadowOf(Looper.getMainLooper()).idleFor(1_000L, TimeUnit.MILLISECONDS)
+        // Has not fired yet before the 2.8s debounced post-connect delay.
+        shadowOf(Looper.getMainLooper()).idleFor(2_000L, TimeUnit.MILLISECONDS)
         assertEquals(0, fake.initCalls)
 
-        // Fires at 1.5s and passes stored privacy consent.
-        shadowOf(Looper.getMainLooper()).idleFor(600L, TimeUnit.MILLISECONDS)
+        // Fires at 2.8s and passes stored privacy consent.
+        shadowOf(Looper.getMainLooper()).idleFor(900L, TimeUnit.MILLISECONDS)
         assertEquals(1, fake.initCalls)
         assertEquals(true, fake.lastConsentGranted)
 
         // Init completing bumps bannerRefreshTick so AceInlineBannerCard reloads.
-        fake.sdkInitialized = true
-        assertNotNull(fake.lastInitListener)
-        fake.lastInitListener?.onInitializationComplete()
+        assertNotNull(fake.lastInitCallback)
+        fake.lastInitCallback?.onInitSuccess()
+        shadowOf(Looper.getMainLooper()).idleFor(100L, TimeUnit.MILLISECONDS)
         assertEquals(initialTick + 1, UnityAdsManager.state.value.bannerRefreshTick)
 
         // Subsequent post-connect refresh while already initialized bumps bannerRefreshTick again.
-        UnityAdsManager.schedulePostConnectRefresh(context, 1_500L)
-        shadowOf(Looper.getMainLooper()).idleFor(1_600L, TimeUnit.MILLISECONDS)
+        UnityAdsManager.schedulePostConnectRefresh(context)
+        shadowOf(Looper.getMainLooper()).idleFor(2_900L, TimeUnit.MILLISECONDS)
         assertEquals(initialTick + 2, UnityAdsManager.state.value.bannerRefreshTick)
     }
 }

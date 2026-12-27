@@ -13,9 +13,19 @@ val envProps = Properties().apply {
 }
 
 fun secretOrDefault(key: String, default: String = ""): String {
-    val fromEnv = System.getenv(key)?.trim()
-    if (!fromEnv.isNullOrEmpty()) return fromEnv
-    val fromFile = envProps.getProperty(key, "").trim().trim('"')
+    fun clean(raw: String?): String = raw
+        ?.trim()
+        ?.let {
+            if ((it.startsWith("\"") && it.endsWith("\"")) || (it.startsWith("'") && it.endsWith("'"))) {
+                it.substring(1, it.length - 1).trim()
+            } else {
+                it
+            }
+        }
+        .orEmpty()
+    val fromEnv = clean(System.getenv(key))
+    if (fromEnv.isNotEmpty()) return fromEnv
+    val fromFile = clean(envProps.getProperty(key, ""))
     return fromFile.ifEmpty { default }
 }
 
@@ -42,14 +52,24 @@ android {
         val supabaseKey = secretOrDefault("SUPABASE_KEY", "sb_publishable_urIq5VDcwCsCPsJs33NzpQ_hf0nJT7x").replace("\"", "\\\"")
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_KEY", "\"$supabaseKey\"")
-        buildConfigField("String", "ASPIRE_AI_URL", "\"https://deepimagix-self-trained2.hf.space/agent/stream\"")
-        buildConfigField("String", "POLAR_CHECKOUT_URL", "\"https://buy.polar.sh/polar_cl_SuVck63UilY9gF9GoJDhKGsfVFGRea4in5Khx3TclEf\"")
-        buildConfigField("String", "POLAR_PORTAL_URL", "\"https://polar.sh/alysium-corp-studio-za-inc/portal\"")
-        buildConfigField("String", "UNITY_GAME_ID", "\"6143657\"")
-        buildConfigField("String", "UNITY_BANNER_ID", "\"Banner_Android\"")
-        buildConfigField("String", "UNITY_INTERSTITIAL_ID", "\"Interstitial_Android\"")
-        buildConfigField("String", "UNITY_REWARDED_ID", "\"StateCraft\"")
-        buildConfigField("boolean", "UNITY_TEST_MODE", "false")
+        val aspireAiUrl = secretOrDefault("ASPIRE_AI_URL", "https://deepimagix-self-trained2.hf.space/agent/stream").replace("\"", "\\\"")
+        val polarCheckoutUrl = secretOrDefault("POLAR_CHECKOUT_URL", "https://buy.polar.sh/polar_cl_SuVck63UilY9gF9GoJDhKGsfVFGRea4in5Khx3TclEf").replace("\"", "\\\"")
+        val polarPortalUrl = secretOrDefault("POLAR_PORTAL_URL", "https://polar.sh/alysium-corp-studio-za-inc/portal").replace("\"", "\\\"")
+        buildConfigField("String", "ASPIRE_AI_URL", "\"$aspireAiUrl\"")
+        buildConfigField("String", "POLAR_CHECKOUT_URL", "\"$polarCheckoutUrl\"")
+        buildConfigField("String", "POLAR_PORTAL_URL", "\"$polarPortalUrl\"")
+        val startIoAppId = secretOrDefault("STARTIO_APP_ID", "211636576").replace("\"", "\\\"")
+        val unityGameId = secretOrDefault("UNITY_GAME_ID", "6143657").replace("\"", "\\\"")
+        val unityBannerId = secretOrDefault("UNITY_BANNER_ID", "Banner_Android").replace("\"", "\\\"")
+        val unityInterstitialId = secretOrDefault("UNITY_INTERSTITIAL_ID", "Interstitial_Android").replace("\"", "\\\"")
+        val unityRewardedId = secretOrDefault("UNITY_REWARDED_ID", "StateCraft").replace("\"", "\\\"")
+        val unityTestMode = secretOrDefault("UNITY_TEST_MODE", "false").equals("true", ignoreCase = true)
+        buildConfigField("String", "STARTIO_APP_ID", "\"$startIoAppId\"")
+        buildConfigField("String", "UNITY_GAME_ID", "\"$unityGameId\"")
+        buildConfigField("String", "UNITY_BANNER_ID", "\"$unityBannerId\"")
+        buildConfigField("String", "UNITY_INTERSTITIAL_ID", "\"$unityInterstitialId\"")
+        buildConfigField("String", "UNITY_REWARDED_ID", "\"$unityRewardedId\"")
+        buildConfigField("boolean", "UNITY_TEST_MODE", unityTestMode.toString())
     }
 
     signingConfigs {
@@ -127,6 +147,7 @@ dependencies {
     implementation(libs.androidx.browser)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.startio.sdk)
     implementation(libs.unity.ads)
     implementation(libs.mmkv.static)
     implementation(libs.gson)

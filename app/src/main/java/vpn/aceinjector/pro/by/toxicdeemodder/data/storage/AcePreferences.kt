@@ -88,7 +88,9 @@ data class AppSettingsSnapshot(
     val adConsentGranted: Boolean = false,
     val rewardedCooldownUntilMs: Long = 0L,
     val serverPickerUnlocked: Boolean = false,
-    val walkthroughSeen: Boolean = false
+    val walkthroughSeen: Boolean = false,
+    val selectedAppIcon: String = "default",
+    val newDeviceAlertEnabled: Boolean = true
 ) {
     companion object {
         const val FREE_LIMIT_MS = 10L * 60L * 1000L
@@ -172,7 +174,9 @@ class AcePreferences(context: Context) {
         adConsentGranted = prefs.getBoolean("ad_consent_granted", false),
         rewardedCooldownUntilMs = prefs.getLong("rewarded_cooldown_until_ms", 0L),
         serverPickerUnlocked = prefs.getBoolean("server_picker_unlocked", false),
-        walkthroughSeen = prefs.getBoolean("walkthrough_seen", false)
+        walkthroughSeen = prefs.getBoolean("walkthrough_seen", false),
+        selectedAppIcon = prefs.getString("selected_app_icon", "default").orEmpty().ifBlank { "default" },
+        newDeviceAlertEnabled = prefs.getBoolean("new_device_alert_enabled", true)
     )
 
     fun migrateFreeLimitIfNeeded() {
@@ -278,6 +282,10 @@ class AcePreferences(context: Context) {
         val walkthroughSeen = prefs.getBoolean("walkthrough_seen", false)
         val pickerUnlocked = prefs.getBoolean("server_picker_unlocked", false)
         val savedTweaks = prefs.getString("saved_offline_tweaks_json", "[]") ?: "[]"
+        val selectedIcon = prefs.getString("selected_app_icon", "default") ?: "default"
+        val dismissedAnns = prefs.getStringSet("dismissed_announcement_ids", emptySet())?.toSet().orEmpty()
+        val knownDevs = prefs.getStringSet("known_device_ids", emptySet())?.toSet().orEmpty()
+        val devSeeded = prefs.getBoolean("known_devices_seeded", false)
         prefs.edit().clear()
             .putBoolean("onboarded", onboarded)
             .putLong("remaining_free_ms", remaining)
@@ -288,6 +296,11 @@ class AcePreferences(context: Context) {
             .putBoolean("walkthrough_seen", walkthroughSeen)
             .putBoolean("server_picker_unlocked", pickerUnlocked)
             .putString("saved_offline_tweaks_json", savedTweaks)
+            .putString("selected_app_icon", selectedIcon)
+            .putStringSet("dismissed_announcement_ids", dismissedAnns)
+            .putStringSet("known_device_ids", knownDevs)
+            .putBoolean("known_devices_seeded", devSeeded)
+            .putBoolean("new_device_alert_enabled", true)
             .putBoolean("free_limit_10m_migrated", true)
             .putBoolean("v15_dns_udp_default_migrated", true)
             .apply()
@@ -463,6 +476,50 @@ class AcePreferences(context: Context) {
     }
     fun hideAllNotifs(ids: Collection<String>) {
         update { putStringSet("notif_hidden_ids", hiddenNotifIds() + ids) }
+    }
+
+    // ---- Announcements ----
+    fun dismissedAnnouncementIds(): Set<String> =
+        prefs.getStringSet("dismissed_announcement_ids", emptySet())?.toSet().orEmpty()
+
+    fun dismissAnnouncement(id: Long) {
+        update { putStringSet("dismissed_announcement_ids", dismissedAnnouncementIds() + id.toString()) }
+    }
+
+    // ---- App icon (Premium) ----
+    fun selectedAppIcon(): String =
+        prefs.getString("selected_app_icon", "default").orEmpty().ifBlank { "default" }
+
+    fun setSelectedAppIcon(id: String) {
+        update { putString("selected_app_icon", id) }
+    }
+
+    // ---- New device sign-in alert (Premium) ----
+    fun isNewDeviceAlertEnabled(): Boolean =
+        prefs.getBoolean("new_device_alert_enabled", true)
+
+    fun setNewDeviceAlertEnabled(enabled: Boolean) {
+        update { putBoolean("new_device_alert_enabled", enabled) }
+    }
+
+    fun isDeviceBaselineSeeded(): Boolean =
+        prefs.getBoolean("known_devices_seeded", false)
+
+    fun knownDeviceIds(): Set<String> =
+        prefs.getStringSet("known_device_ids", emptySet())?.toSet().orEmpty()
+
+    fun saveKnownDeviceIds(ids: Set<String>, seeded: Boolean = true) {
+        update {
+            putStringSet("known_device_ids", ids.toSet())
+            putBoolean("known_devices_seeded", seeded)
+        }
+    }
+
+    fun clearDeviceBaseline() {
+        update {
+            remove("known_device_ids")
+            putBoolean("known_devices_seeded", false)
+        }
     }
 
     // ---- Config export/import helper (.acei & JSON) ----

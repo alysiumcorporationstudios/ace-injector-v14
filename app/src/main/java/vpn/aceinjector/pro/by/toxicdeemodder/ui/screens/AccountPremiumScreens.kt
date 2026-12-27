@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
@@ -43,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -357,6 +360,64 @@ fun AccountScreen(
                     }
                 }
 
+                item {
+                    val isPremium = state.account.isPremium
+                    val alertChecked = isPremium && state.settings.newDeviceAlertEnabled
+                    AceCard(
+                        modifier = Modifier
+                            .testTag("account_new_device_alert_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (!isPremium) {
+                                        viewModel.emitToast("New device sign-in alerts require ACE Premium")
+                                        onOpenPremium()
+                                    } else {
+                                        viewModel.setNewDeviceAlertEnabled(!alertChecked)
+                                    }
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AceFeatureIcon(
+                                icon = Icons.Filled.NotificationsActive,
+                                tint = AceGold,
+                                showStar = !isPremium
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text("Alert new device added", style = MaterialTheme.typography.titleMedium)
+                                    if (!isPremium) {
+                                        AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
+                                    }
+                                }
+                                Text(
+                                    "Get a security alert with Remove & Disconnect when a new device signs in.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = alertChecked,
+                                onCheckedChange = { checked ->
+                                    if (!isPremium) {
+                                        viewModel.emitToast("New device sign-in alerts require ACE Premium")
+                                        onOpenPremium()
+                                    } else {
+                                        viewModel.setNewDeviceAlertEnabled(checked)
+                                    }
+                                },
+                                modifier = Modifier.testTag("account_new_device_alert_switch")
+                            )
+                        }
+                    }
+                }
+
                 if (state.account.isAuthenticated) {
                     item {
                         OutlinedButton(
@@ -437,9 +498,9 @@ fun AccountScreen(
                 text = {
                     Text(
                         if (dev.isCurrent) {
-                            "Remove \"${dev.name}\" (this device) from your linked devices list? You can re-register it by signing in again."
+                            "Remove \"${dev.name}\" (this device)? This will disconnect your active VPN tunnel and sign you out of this device."
                         } else {
-                            "Remove \"${dev.name}\" from your linked devices list?"
+                            "Remove \"${dev.name}\" from your linked devices list? It will be disconnected on its next check-in."
                         }
                     )
                 },
@@ -476,7 +537,8 @@ fun PremiumScreen(
         Triple(Icons.Filled.AutoAwesome, "ASPIRE AI Assistant", "Unlimited payload and HTTP diagnostics."),
         Triple(Icons.Filled.Bolt, "Instant Premium Servers", "Priority nodes with early access."),
         Triple(Icons.Filled.Replay, "Extra Retries", "Higher auto-reconnect reliability on drops."),
-        Triple(Icons.Filled.Lock, "Premium Themes & Security", "AMOLED mode, 7 accents, fonts & app lock."),
+        Triple(Icons.Filled.Lock, "Premium Themes & App Icons", "AMOLED mode, 7 accents, fonts & 4 exclusive launcher icons."),
+        Triple(Icons.Filled.NotificationsActive, "New Device Sign-In Alerts", "Instant alert with one-tap Remove & Disconnect."),
         Triple(Icons.Filled.MusicNote, "Custom Notification Sound", "Choose Chime, Drop, or Ping alert tones.")
     )
 

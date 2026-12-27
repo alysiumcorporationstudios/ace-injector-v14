@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.AccountProfile
+import vpn.aceinjector.pro.by.toxicdeemodder.data.model.Announcement
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.CommunityPost
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.DeviceInfo
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.DnsPreset
@@ -282,6 +283,20 @@ class SupabaseClient(
         }
     }
 
+    /** Pulls active server-pushed announcements from `public.announcements`. */
+    suspend fun fetchActiveAnnouncements(): Result<List<Announcement>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!isConfigured) error("Supabase backend not configured")
+            val arr = AceApi.get(
+                "/rest/v1/announcements?select=*&active=eq.true&order=priority.desc,id.desc&limit=10",
+                context
+            )
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { Announcement.fromJson(it, ::parseIsoMs) }
+            }
+        }
+    }
+
     /** Exact live schema: `get_feedback_feed(p_limit, p_before_id, p_category)` -> `body`, `up`, `down`, `is_premium`, `my_vote`, `is_mine`. */
     suspend fun fetchCommunityFeed(category: String?): Result<List<CommunityPost>> = withContext(Dispatchers.IO) {
         runCatching {
@@ -395,6 +410,8 @@ class SupabaseClient(
             }
         }
     }
+
+    fun currentDeviceId(): String = DeviceRegistry.deviceId(context)
 
     suspend fun removeDevice(deviceId: String): Result<Unit> =
         suspendCancellableCoroutine { cont ->

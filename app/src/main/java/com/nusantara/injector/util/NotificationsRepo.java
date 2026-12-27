@@ -180,6 +180,18 @@ public final class NotificationsRepo {
         p(context).edit().putLong("notif_last_notified", id).apply();
     }
 
+    public static boolean communityCursorReady(Context context) {
+        return p(context).contains("community_last_notified");
+    }
+
+    public static long lastNotifiedCommunityId(Context context) {
+        return p(context).getLong("community_last_notified", 0);
+    }
+
+    public static void setLastNotifiedCommunityId(Context context, long id) {
+        p(context).edit().putLong("community_last_notified", id).apply();
+    }
+
     /** Channel switches (Settings → Notification channels). */
     public static boolean channelOn(Context context, String type) {
         SharedPreferences prefs = p(context);
@@ -191,6 +203,7 @@ public final class NotificationsRepo {
             case "server":
             case "alert":
                 return prefs.getBoolean("notif_ch_servers", true);
+            case "community":
             default:
                 return prefs.getBoolean("notif_ch_updates", true);
         }
