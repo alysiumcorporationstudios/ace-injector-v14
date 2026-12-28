@@ -1,0 +1,28 @@
+# Gradle / Android build output
+.gradle/
+**/build/
+local.properties
+*.apk
+*.ap_
+*.aab
+
+# Signing material — never commit
+debug.keystore
+*.jks
+*.keystore
+
+# Local secrets
+.env
+.env.*
+
+# Gemini AI Studio / docs not part of the Android build
+metadata.json
+GEMINI.md
+supabase_*.sql
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/

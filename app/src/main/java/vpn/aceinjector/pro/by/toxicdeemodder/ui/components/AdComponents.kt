@@ -102,6 +102,11 @@ fun AceInlineBannerCard(
     val loadingUnityRef = remember { booleanArrayOf(false) }
     val unityRetryCountRef = remember { intArrayOf(0) }
     val lastRefreshTickRef = remember { intArrayOf(0) }
+    val pendingRefreshRef = remember { booleanArrayOf(false) }
+    val unityLoadGeneration = remember { intArrayOf(0) }
+    val unityCallbackGeneration = remember { intArrayOf(0) }
+    val startIoTimeoutGeneration = remember { intArrayOf(0) }
+    val startIoTimeoutRef = remember { arrayOfNulls<Runnable>(1) }
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val unityBannerRef = remember { arrayOfNulls<BannerView>(1) }
     val containerRef = remember { arrayOfNulls<FrameLayout>(1) }
@@ -144,9 +149,11 @@ fun AceInlineBannerCard(
                             unityBannerRef[0] = bv
                             bv.listener = object : BannerView.IListener {
                                 override fun onBannerLoaded(bannerAdView: BannerView) {
+                                    val generation = unityCallbackGeneration[0]
                                     loadingUnityRef[0] = false
                                     unityRetryCountRef[0] = 0
                                     activity.runOnUiThread {
+                                        if (generation != unityLoadGeneration[0]) return@runOnUiThread
                                         showingFallback = true
                                         loaded = true
                                         startIoBanner?.visibility = android.view.View.GONE
@@ -155,8 +162,10 @@ fun AceInlineBannerCard(
                                 }
 
                                 override fun onBannerShown(bannerAdView: BannerView) {
+                                    val generation = unityCallbackGeneration[0]
                                     loadingUnityRef[0] = false
                                     activity.runOnUiThread {
+                                        if (generation != unityLoadGeneration[0]) return@runOnUiThread
                                         showingFallback = true
                                         loaded = true
                                     }
@@ -168,12 +177,14 @@ fun AceInlineBannerCard(
                                     bannerAdView: BannerView,
                                     errorInfo: BannerErrorInfo
                                 ) {
+                                    val generation = unityCallbackGeneration[0]
                                     loadingUnityRef[0] = false
                                     android.util.Log.w(
                                         "AceAds",
                                         "Unity fallback banner failed (${errorInfo.errorCode}): ${errorInfo.errorMessage}"
                                     )
                                     activity.runOnUiThread {
+                                        if (generation != unityLoadGeneration[0]) return@runOnUiThread
                                         if (showingFallback) loaded = false
                                     }
                                 }
@@ -195,6 +206,8 @@ fun AceInlineBannerCard(
                     }.getOrNull()
 
                     if (existing != null) {
+                        unityLoadGeneration[0] += 1
+                        unityCallbackGeneration[0] = unityLoadGeneration[0]
                         loadingUnityRef[0] = true
                         showingFallback = true
                         startIoBanner?.visibility = android.view.View.GONE
@@ -209,6 +222,31 @@ fun AceInlineBannerCard(
         }
     }
 
+    val cancelStartIoTimeout: () -> Unit = remember(mainHandler) {
+        {
+            startIoTimeoutGeneration[0] += 1
+            startIoTimeoutRef[0]?.let { mainHandler.removeCallbacks(it) }
+            startIoTimeoutRef[0] = null
+        }
+    }
+
+    val armStartIoTimeout: () -> Unit = remember(mainHandler, activity) {
+        {
+            cancelStartIoTimeout()
+            val generation = startIoTimeoutGeneration[0]
+            val timeout = Runnable {
+                if (generation != startIoTimeoutGeneration[0]) return@Runnable
+                if (loadingStartIoRef[0] && !loaded) {
+                    loadingStartIoRef[0] = false
+                    android.util.Log.w("AceAds", "Start.io banner timed out — trying Unity Ads fallback")
+                    loadUnityFallback()
+                }
+            }
+            startIoTimeoutRef[0] = timeout
+            mainHandler.postDelayed(timeout, 12_000L)
+        }
+    }
+
     val loadStartIoPrimary: () -> Unit = remember(activity, startIoBanner) {
         {
             val curState = UnityAdsManager.state.value
@@ -219,8 +257,10 @@ fun AceInlineBannerCard(
                     showingFallback = false
                     startIoBanner.visibility = android.view.View.VISIBLE
                     unityBannerRef[0]?.visibility = android.view.View.GONE
+                    armStartIoTimeout()
                     runCatching { startIoBanner.loadAd() }.onFailure {
                         loadingStartIoRef[0] = false
+                        cancelStartIoTimeout()
                         android.util.Log.w("AceAds", "Start.io banner load threw: ${it.message}")
                         loadUnityFallback()
                     }
@@ -231,35 +271,44 @@ fun AceInlineBannerCard(
         }
     }
 
+    fun refreshBannerNow() {
+        loaded = false
+        showingFallback = false
+        loadingStartIoRef[0] = false
+        loadingUnityRef[0] = false
+        unityLoadGeneration[0] += 1
+        cancelStartIoTimeout()
+        loadStartIoPrimary()
+    }
+
     // Trigger a single debounced refresh after VPN connect (POST_CONNECT_REFRESH_DELAY_MS = 2.8s).
-    LaunchedEffect(adState.bannerRefreshTick) {
+    LaunchedEffect(
+        adState.bannerRefreshTick,
+        adState.interstitialShowing,
+        adState.rewardedShowing
+    ) {
         if (adState.bannerRefreshTick > lastRefreshTickRef[0]) {
             lastRefreshTickRef[0] = adState.bannerRefreshTick
-            if (!loaded && !loadingStartIoRef[0] && !loadingUnityRef[0]) {
-                loadStartIoPrimary()
-            }
+            pendingRefreshRef[0] = true
         }
+        if (!pendingRefreshRef[0]) return@LaunchedEffect
+        if (adState.interstitialShowing || adState.rewardedShowing) return@LaunchedEffect
+        pendingRefreshRef[0] = false
+        refreshBannerNow()
     }
 
     DisposableEffect(startIoBanner, lifecycleOwner) {
         var disposed = false
 
-        val startIoTimeout = Runnable {
-            if (!disposed && loadingStartIoRef[0] && !loaded) {
-                loadingStartIoRef[0] = false
-                android.util.Log.w("AceAds", "Start.io banner timed out — trying Unity Ads fallback")
-                loadUnityFallback()
-            }
-        }
-
         if (startIoBanner != null) {
             startIoBanner.setBannerListener(object : BannerListener {
                 override fun onReceiveAd(view: android.view.View) {
                     loadingStartIoRef[0] = false
-                    mainHandler.removeCallbacks(startIoTimeout)
+                    cancelStartIoTimeout()
                     android.util.Log.d("AceAds", "Start.io banner received")
                     activity.runOnUiThread {
                         if (!disposed) {
+                            unityLoadGeneration[0] += 1
                             showingFallback = false
                             loaded = true
                             startIoBanner.visibility = android.view.View.VISIBLE
@@ -270,7 +319,7 @@ fun AceInlineBannerCard(
 
                 override fun onFailedToReceiveAd(view: android.view.View) {
                     loadingStartIoRef[0] = false
-                    mainHandler.removeCallbacks(startIoTimeout)
+                    cancelStartIoTimeout()
                     android.util.Log.w("AceAds", "Start.io banner no fill — falling back to Unity Ads")
                     activity.runOnUiThread {
                         if (!disposed) {
@@ -292,13 +341,18 @@ fun AceInlineBannerCard(
                     } else {
                         startIoBanner?.showBanner()
                     }
-                    if (!loaded && !loadingStartIoRef[0] && !loadingUnityRef[0]) {
-                        mainHandler.postDelayed(startIoTimeout, 12_000L)
+                    if (pendingRefreshRef[0] &&
+                        !UnityAdsManager.state.value.interstitialShowing &&
+                        !UnityAdsManager.state.value.rewardedShowing
+                    ) {
+                        pendingRefreshRef[0] = false
+                        refreshBannerNow()
+                    } else if (!loaded && !loadingStartIoRef[0] && !loadingUnityRef[0]) {
                         loadStartIoPrimary()
                     }
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    mainHandler.removeCallbacks(startIoTimeout)
+                    cancelStartIoTimeout()
                     runCatching { startIoBanner?.hideBanner() }
                 }
                 else -> Unit
@@ -308,19 +362,22 @@ fun AceInlineBannerCard(
 
         // Initial load once attached.
         if (!loaded && !loadingStartIoRef[0]) {
-            mainHandler.postDelayed(startIoTimeout, 12_000L)
             loadStartIoPrimary()
         }
 
         onDispose {
             disposed = true
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            mainHandler.removeCallbacks(startIoTimeout)
+            cancelStartIoTimeout()
             runCatching { startIoBanner?.setBannerListener(null) }
             runCatching { startIoBanner?.hideBanner() }
+            startIoBanner?.let { banner ->
+                (banner.parent as? android.view.ViewGroup)?.removeView(banner)
+            }
             unityBannerRef[0]?.let { bv ->
                 runCatching { bv.listener = null }
                 runCatching { bv.destroy() }
+                (bv.parent as? android.view.ViewGroup)?.removeView(bv)
             }
             unityBannerRef[0] = null
             containerRef[0] = null

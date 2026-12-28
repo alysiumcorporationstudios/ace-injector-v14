@@ -128,7 +128,9 @@ private object RealStartIoWithUnityFallbackBackend : AdsSdkBackend {
     ) {
         val appCtx = context.applicationContext
         StartAppSDK.setTestAdsEnabled(testAds)
-        // Start.io SDK 6.0.0 removed splash and return ads entirely; also disable auto interstitials.
+        // Start.io SDK 6.0.0 removed StartAppAd.disableSplash() and
+        // InitParams.setReturnAdsEnabled(); splash is disabled in AndroidManifest
+        // via com.startapp.sdk.SPLASH_ENABLED=false. Keep auto interstitials off.
         StartAppAd.disableAutoInterstitial()
         StartAppSDK.initParams(appCtx, appId)
             .setCallback {
@@ -165,6 +167,9 @@ private object RealStartIoWithUnityFallbackBackend : AdsSdkBackend {
             return
         }
         startIoInterstitialReady = false
+        // Start.io resolves the host Activity from the StartAppAd context.
+        // Ads loaded with applicationContext must be rebound before showAd().
+        ad.setContext(activity)
         val shown = ad.showAd(object : AdDisplayListener {
             override fun adHidden(ad: Ad?) {
                 startIoInterstitial = null
@@ -226,6 +231,7 @@ private object RealStartIoWithUnityFallbackBackend : AdsSdkBackend {
             return
         }
         startIoRewardedReady = false
+        ad.setContext(activity)
         ad.setVideoListener(object : VideoListener {
             override fun onVideoCompleted() {
                 callback.onAdRewarded()
