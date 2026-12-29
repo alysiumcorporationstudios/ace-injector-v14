@@ -531,7 +531,7 @@ fun PremiumScreen(
 ) {
     val context = LocalContext.current
     val perks = listOf(
-        Triple(Icons.Filled.Timer, "Unlimited Time", "Remove the 10-minute free session countdown."),
+        Triple(Icons.Filled.Timer, "Unlimited Time", "Remove the 30-minute free session countdown."),
         Triple(Icons.Filled.Block, "Ad-Free Experience", "No launch or banner interruptions."),
         Triple(Icons.Filled.Tune, "Advanced Settings", "Full SSH, buffer, DNS, and routing controls."),
         Triple(Icons.Filled.AutoAwesome, "ASPIRE AI Assistant", "Unlimited payload and HTTP diagnostics."),

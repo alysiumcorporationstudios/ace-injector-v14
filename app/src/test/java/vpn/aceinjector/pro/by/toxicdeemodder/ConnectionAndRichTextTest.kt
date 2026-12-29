@@ -3,6 +3,7 @@ package vpn.aceinjector.pro.by.toxicdeemodder
 import android.content.Context
 import android.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.nusantara.injector.account.ConnectionTimeManager
 import com.nusantara.mdevz.config.Settings
 import com.nusantara.mdevz.config.SettingsConstants
 import com.nusantara.mdevz.logger.ConnectionStatus
@@ -17,6 +18,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.data.core.RealEngineBridge
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.ConnectionState
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.TunnelMethod
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
+import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AppSettingsSnapshot
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.RichTextFormatter
 
 @RunWith(RobolectricTestRunner::class)
@@ -33,7 +35,7 @@ class ConnectionAndRichTextTest {
     @Test
     fun `dns and udp forward default to enabled for all users`() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        ctx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         val prefs = AcePreferences(ctx)
         val settings = prefs.loadSettings()
         assertTrue(settings.dnsForward)
@@ -43,7 +45,7 @@ class ConnectionAndRichTextTest {
     @Test
     fun `v15 migration enables legacy disabled dns and udp once then respects user toggle`() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val raw = ctx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+        val raw = ctx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
         raw.edit().clear()
             .putBoolean("dns_forward", false)
             .putBoolean("udp_forward", false)
@@ -59,6 +61,59 @@ class ConnectionAndRichTextTest {
         prefs.migrateNetworkingDefaultsIfNeeded()
         assertFalse(prefs.loadSettings().udpForward)
         assertTrue(prefs.loadSettings().dnsForward)
+    }
+
+    @Test
+    fun `free time and rewarded ad amounts use v15 30m and 1h constants`() {
+        assertEquals(30L * 60L * 1000L, AppSettingsSnapshot.FREE_LIMIT_MS)
+        assertEquals(60L * 60L * 1000L, AppSettingsSnapshot.REWARD_MS)
+        assertEquals(30L * 60L * 1000L, ConnectionTimeManager.FREE_LIMIT_MS)
+        assertEquals(60L * 60L * 1000L, ConnectionTimeManager.HOUR_MS)
+    }
+
+    @Test
+    fun `migrateFromV14IfNeeded copies settings servers and remaining time even when v15 already has keys`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val v14 = ctx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+        val v15 = ctx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+
+        val offlineServersJson = """[{"id":"srv-1","name":"SG Fast"}]"""
+        val favServers = setOf("srv-1", "srv-2")
+        val remainingMs = 24L * 60L * 1000L
+
+        v14.edit().clear()
+            .putBoolean("speed_boost_enabled", true)
+            .putInt("ssh_port", 443)
+            .putLong("remaining_free_ms", remainingMs)
+            .putFloat("sample_float", 1.5f)
+            .putString("ssh_host", "legacy-v14.example.com")
+            .putString("current_server_id", "srv-1")
+            .putString("current_server_name", "SG Fast")
+            .putString("saved_offline_tweaks_json", offlineServersJson)
+            .putStringSet("fav_servers", favServers)
+            .commit()
+
+        v15.edit().clear()
+            .putString("ssh_host", "new-v15.example.com")
+            .commit()
+
+        AcePreferences.migrateFromV14IfNeeded(ctx)
+
+        assertTrue(v15.getBoolean("migrated_from_v14", false))
+        assertTrue(v15.getBoolean("speed_boost_enabled", false))
+        assertEquals(443, v15.getInt("ssh_port", 0))
+        assertEquals(remainingMs, v15.getLong("remaining_free_ms", 0L))
+        assertEquals(1.5f, v15.getFloat("sample_float", 0f), 0.0001f)
+        assertEquals("srv-1", v15.getString("current_server_id", ""))
+        assertEquals("SG Fast", v15.getString("current_server_name", ""))
+        assertEquals(offlineServersJson, v15.getString("saved_offline_tweaks_json", ""))
+        assertEquals(favServers, v15.getStringSet("fav_servers", emptySet()))
+
+        // Existing v15 key must not be overwritten.
+        assertEquals("new-v15.example.com", v15.getString("ssh_host", ""))
+        // Legacy v14 file must remain untouched.
+        assertEquals("legacy-v14.example.com", v14.getString("ssh_host", ""))
+        assertEquals(remainingMs, v14.getLong("remaining_free_ms", 0L))
     }
 
     @Test

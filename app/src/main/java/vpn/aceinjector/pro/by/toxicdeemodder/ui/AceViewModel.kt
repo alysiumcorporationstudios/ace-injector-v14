@@ -979,9 +979,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         if (remainingMs <= 0L) {
             NotificationHelper.postAlert(ctx, 3001, "Free time finished", "Watch a short video or upgrade to stay connected.")
-        } else if (remainingMs <= 2L * 60_000L && !warned2) {
+        } else if (remainingMs <= 1L * 60_000L && !warned2) {
             warned2 = true
-            NotificationHelper.postAlert(ctx, 3002, "2 minutes of free time left", "Watch a video for +30 minutes or upgrade.")
+            NotificationHelper.postAlert(ctx, 3002, "1 minute of free time left", "Watch a video for +1 hour or upgrade.")
         } else if (remainingMs <= 5L * 60_000L && !warned5) {
             warned5 = true
             NotificationHelper.postAlert(ctx, 3003, "5 minutes of free time left", "ACE Premium removes the free timer.")

@@ -115,21 +115,24 @@ class AcePreferences(context: Context) {
 
         /**
          * One-time copy from ace_injector_v14_prefs -> ace_injector_v15_prefs.
-         * Runs only when the v15 store is empty and the v14 XML file exists,
-         * preserving every supported SharedPreferences type.
+         * Skips only when migrated_from_v14 is already true. If the v15 store
+         * already has keys, copies only missing keys from v14 without
+         * overwriting v15 values or writing to v14, preserving every supported
+         * SharedPreferences type.
          */
         @JvmStatic
         fun migrateFromV14IfNeeded(context: Context) {
             synchronized(MIGRATION_LOCK) {
                 val appCtx = context.applicationContext
                 val v15 = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                if (v15.all.isNotEmpty()) return
+                if (v15.getBoolean(KEY_MIGRATED_FROM_V14, false)) return
                 val legacyFile = File(appCtx.applicationInfo.dataDir, "shared_prefs/$LEGACY_PREFS_NAME.xml")
                 if (!legacyFile.exists()) return
                 val v14 = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
                 val all = v14.all
                 val editor = v15.edit()
                 for ((key, value) in all) {
+                    if (v15.contains(key)) continue
                     when (value) {
                         is Boolean -> editor.putBoolean(key, value)
                         is Int -> editor.putInt(key, value)

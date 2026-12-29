@@ -210,7 +210,7 @@ fun buildAceWalkthroughSteps(isPremium: Boolean): List<WalkthroughStep> = buildL
             WalkthroughStep(
                 id = "home_boost_card",
                 title = "Free Time & Quick Boost",
-                description = "Check your remaining free session time here. Watch a short ad anytime to add +30 minutes of extra connection time.",
+                description = "Check your remaining free session time here. Watch a short ad anytime to add +1 hour of extra connection time.",
                 icon = Icons.Filled.PlayArrow,
                 cornerRadius = 16.dp,
                 padding = 4.dp,

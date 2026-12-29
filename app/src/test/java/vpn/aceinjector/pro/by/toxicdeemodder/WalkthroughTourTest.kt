@@ -26,7 +26,7 @@ class WalkthroughTourTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        context.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+        context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
     }
 

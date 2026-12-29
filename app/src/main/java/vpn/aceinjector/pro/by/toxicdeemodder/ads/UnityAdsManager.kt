@@ -592,7 +592,10 @@ object UnityAdsManager {
         runCatching {
             SkStatus.addStateListener { state, _, _, _, _ ->
                 if (SkStatus.SSH_DESCONECTADO == state && !isPremiumUser(appCtx)) {
-                    mainHandler.postDelayed({ precacheRewardedIfReady(appCtx) }, 1_200L)
+                    mainHandler.postDelayed({
+                        consecutiveRewardedFailures = 0
+                        precacheRewardedIfReady(appCtx)
+                    }, 1_200L)
                 }
             }
         }
@@ -751,6 +754,7 @@ object UnityAdsManager {
 
     fun onAppForegrounded() {
         isAppInForeground = true
+        consecutiveRewardedFailures = 0
     }
 
     fun onAppBackgrounded() {
@@ -1568,8 +1572,11 @@ object UnityAdsManager {
             if (consecutiveRewardedFailures >= 2) {
                 _state.update { it.copy(showAdsUnavailableDialog = true) }
                 onMessage(MSG_ADS_UNAVAILABLE_TUNNEL)
+                consecutiveRewardedFailures = 0
+                loadRewarded(force = true)
                 return
             }
+            consecutiveRewardedFailures = 0
             pendingRewarded = PendingRewardedRequest(
                 activityRef = WeakReference(activity),
                 onRewardEarned = onRewardEarned,

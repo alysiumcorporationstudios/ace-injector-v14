@@ -25,6 +25,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ads.AdsSdkBackend
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.NetworkAdCallback
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.NetworkInitCallback
 import vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager
+import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -127,7 +128,7 @@ class SpeedBoostAndBannerRefreshTest {
         context = ApplicationProvider.getApplicationContext()
         fake = FakeAdsBackend()
         UnityAdsManager.resetForTesting(fake)
-        context.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+        context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
     }
 
@@ -256,7 +257,7 @@ class SpeedBoostAndBannerRefreshTest {
 
     @Test
     fun `schedulePostConnectRefresh delays init and bumps bannerRefreshTick when ready`() {
-        context.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+        context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean("ad_consent_granted", true).commit()
 
         val initialTick = UnityAdsManager.state.value.bannerRefreshTick
