@@ -36,8 +36,20 @@ public final class ConnectionTimeManager {
     private static SharedPreferences p(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
 
     /** Settles elapsed time and returns what is left (Long.MAX_VALUE for premium). */
+    private static boolean gamingUnlimited(Context c) {
+        try {
+            if (!vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingFreeUnlimited()) return false;
+            return c.getSharedPreferences(
+                    vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences.PREFS_NAME,
+                    Context.MODE_PRIVATE)
+                    .getBoolean("gaming_mode", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static synchronized long remaining(Context c) {
-        if (AccountManager.isPremium(c)) return Long.MAX_VALUE;
+        if (AccountManager.isPremium(c) || gamingUnlimited(c)) return Long.MAX_VALUE;
         long left = p(c).getLong(REMAINING, freeLimitMs()), start = p(c).getLong(STARTED, 0L);
         if (start > 0) {
             left = Math.max(0L, left - (System.currentTimeMillis() - start));
@@ -65,7 +77,9 @@ public final class ConnectionTimeManager {
                 sp.edit().putBoolean(WARNED_0, true).apply();
                 com.nusantara.injector.util.LiveNotifications.postTimeAlert(c,
                         "Free time finished",
-                        "Your free connection time is used up. Watch a video to add 1 hour or go premium for unlimited.");
+                        "Your free connection time is used up. Watch a video to add "
+                                + vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.formatMinutes(rewardMinutes())
+                                + " or go premium for unlimited.");
             }
             return;
         }
@@ -74,7 +88,9 @@ public final class ConnectionTimeManager {
                 sp.edit().putBoolean(WARNED_5, true).apply();
                 com.nusantara.injector.util.LiveNotifications.postTimeAlert(c,
                         "1 minute of free time left",
-                        "Your free connection time is almost finished. Watch an ad to add 1 hour.");
+                        "Your free connection time is almost finished. Watch an ad to add "
+                                + vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.formatMinutes(rewardMinutes())
+                                + ".");
             }
             return;
         }
@@ -86,10 +102,12 @@ public final class ConnectionTimeManager {
         }
     }
 
-    public static synchronized boolean canConnect(Context c) { return AccountManager.isPremium(c) || remaining(c) > 0; }
+    public static synchronized boolean canConnect(Context c) {
+        return AccountManager.isPremium(c) || gamingUnlimited(c) || remaining(c) > 0;
+    }
 
     public static synchronized void onState(Context c, String state) {
-        if (AccountManager.isPremium(c)) return;
+        if (AccountManager.isPremium(c) || gamingUnlimited(c)) return;
         if (SkStatus.SSH_CONECTADO.equals(state)) {
             if (p(c).getLong(STARTED, 0L) == 0L) {
                 p(c).edit().putLong(STARTED, System.currentTimeMillis()).apply();
@@ -112,7 +130,7 @@ public final class ConnectionTimeManager {
 
     /** Stops an active free session when the balance reaches zero. */
     public static synchronized void enforceExpiry(Context c) {
-        if (AccountManager.isPremium(c)) return;
+        if (AccountManager.isPremium(c) || gamingUnlimited(c)) return;
         if (p(c).getLong(STARTED, 0L) == 0L) return;
         if (!SkStatus.isTunnelActive()) return;
         if (remaining(c) <= 0L) {
@@ -129,6 +147,12 @@ public final class ConnectionTimeManager {
      */
     public static synchronized void addHour(Context c) {
         addMinutes(c, rewardMinutes());
+    }
+
+    /** Sets the remaining free-time balance. Used by the first-install welcome gift. */
+    public static synchronized void setRemainingMs(Context c, long remainingMs) {
+        if (AccountManager.isPremium(c)) return;
+        p(c).edit().putLong(REMAINING, Math.max(0L, remainingMs)).apply();
     }
 
     private static long freeLimitMs() {
@@ -152,7 +176,7 @@ public final class ConnectionTimeManager {
      * Used for normal rewarded ads (+60m) and the network-unavailable fallback (+30m).
      */
     public static synchronized void addMinutes(Context c, int minutes) {
-        if (AccountManager.isPremium(c) || minutes <= 0) return;
+        if (AccountManager.isPremium(c) || gamingUnlimited(c) || minutes <= 0) return;
         // settle without checkWarnings: crediting time must not fire a low-time alert
         long left = p(c).getLong(REMAINING, freeLimitMs()), start = p(c).getLong(STARTED, 0L);
         if (start > 0) {

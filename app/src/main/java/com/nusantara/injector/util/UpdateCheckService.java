@@ -70,13 +70,18 @@ public class UpdateCheckService extends Service {
                 String latestName = parsed.getLatestVersion();
                 String message = parsed.getMessage();
                 String apkUrl = parsed.getDownloadUrl();
+                if (apkUrl == null || apkUrl.trim().length() == 0) {
+                    apkUrl = "https://t.me/AceInjectorVPN";
+                }
                 int currentCode = getCurrentVersionCode();
 
                 if (parsed.getUpdateAvailable() && latestCode > currentCode) {
                     savePending(latestCode, latestName, message, apkUrl);
                     SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
                     int lastNotified = prefs.getInt("last_notified_version", 0);
+                    boolean autoUpdate = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.isAutoUpdateEnabled(this);
                     if (latestCode != lastNotified
+                            && !autoUpdate
                             && !vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.isUpdateReady(this)) {
                         prefs.edit().putInt("last_notified_version", latestCode).apply();
                         showNotification(latestName, message, apkUrl);

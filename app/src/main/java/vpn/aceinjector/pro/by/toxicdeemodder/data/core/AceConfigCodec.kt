@@ -117,7 +117,7 @@ object AceConfigCodec {
             put("slowdns_server", slowDnsServer)
             put("slowdns_pubkey", slowDnsPubKey)
             put("slowdns_ns", slowDnsNs)
-            put("message", message.trim())
+            put("message", vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(message.trim()))
             put("expires_at", expiresAtMs)
             put("locked", locked)
             if (tunnelMethod == TunnelMethod.V2RAY && v2rayProfile != null) {
@@ -255,7 +255,9 @@ object AceConfigCodec {
             return DecodeResult.Error("This .acei configuration file has expired.")
         }
 
-        val msg = o.optString("message", o.optString("note", "")).trim()
+        val msg = vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(
+            o.optString("message", o.optString("note", "")).trim()
+        )
         val locked = o.optBoolean("locked", false)
 
         // Embedded V2Ray profile inside an .acei file

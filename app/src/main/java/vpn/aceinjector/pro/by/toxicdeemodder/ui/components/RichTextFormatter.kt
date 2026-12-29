@@ -1,7 +1,9 @@
 package vpn.aceinjector.pro.by.toxicdeemodder.ui.components
 
 import android.graphics.Typeface
+import android.text.Layout
 import android.text.Spanned
+import android.text.style.AlignmentSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
@@ -11,15 +13,18 @@ import android.text.style.UnderlineSpan
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.em
 import androidx.core.text.HtmlCompat
+import vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits
 
 /**
  * Safe, zero-WebView rich text formatters for:
@@ -28,33 +33,74 @@ import androidx.core.text.HtmlCompat
  */
 object RichTextFormatter {
 
+    private val URL_REGEX = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+    private val MALFORMED_STYLE_SEMI = Regex("""(?i)(style\s*=\s*(?:"[^"]*"|'[^']*'))\s*;+\s*>""")
+    private val CENTER_STYLE_TAG = Regex(
+        """(?i)<(h[1-6]|p|div|span)([^>]*?)style\s*=\s*["'][^"']*text-align\s*:\s*center[^"']*["']([^>]*)>"""
+    )
+
     private fun isSafeExternalUrl(raw: String?): Boolean {
         if (raw.isNullOrBlank()) return false
         val trimmed = raw.trim().lowercase()
         return trimmed.startsWith("https://") || trimmed.startsWith("http://")
     }
 
+    fun looksLikeHtml(raw: String): Boolean =
+        (raw.contains('<') && raw.contains('>')) || raw.contains('&')
+
+    internal fun sanitizeNoteHtml(raw: String): String {
+        var html = NoteLimits.cap(raw)
+            .replace(Regex("(?is)<script[^>]*>.*?</script>"), "")
+            .replace(Regex("(?is)<style[^>]*>.*?</style>"), "")
+            .replace(Regex("(?is)<iframe[^>]*>.*?</iframe>"), "")
+            .replace(Regex("(?is)<object[^>]*>.*?</object>"), "")
+            .replace(Regex("(?is)<embed[^>]*>.*?</embed>"), "")
+            .replace(Regex("(?is)<video[^>]*>.*?</video>"), "")
+            .replace(Regex("(?i)<img\\b[^>]*>"), "")
+            .replace(Regex("(?i)\\bon\\w+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)"), "")
+            .replace(MALFORMED_STYLE_SEMI, "$1>")
+            .replace(Regex("(?i)<center\\b[^>]*>"), "<div align=\"center\">")
+            .replace(Regex("(?i)</center>"), "</div>")
+
+        html = CENTER_STYLE_TAG.replace(html) { match ->
+            val tag = match.groupValues[1]
+            val before = match.groupValues[2]
+            val after = match.groupValues[3]
+            if (before.contains("align=", ignoreCase = true) || after.contains("align=", ignoreCase = true)) {
+                match.value
+            } else {
+                "<$tag align=\"center\"$before$after>"
+            }
+        }
+
+        // Html.fromHtml does not always honour align= on headings; wrap those blocks.
+        html = html.replace(
+            Regex("""(?is)<(h[1-6])([^>]*align\s*=\s*["']?center["']?[^>]*)>(.*?)</\1>""")
+        ) { match ->
+            "<div align=\"center\"><${match.groupValues[1]}${match.groupValues[2]}>${match.groupValues[3]}</${match.groupValues[1]}></div>"
+        }
+        return html
+    }
+
     /**
      * Converts a subset of HTML (bold, italic, underline, strike, font color,
-     * big/small, br/p, safe http/https links, and entities) into an AnnotatedString.
+     * big/small, headings, center alignment, br/p, safe http/https links, and
+     * entities) into an AnnotatedString. Plain text is returned unchanged
+     * except for auto-linked http(s) URLs.
      */
     fun parseSafeHtml(
         raw: String,
         linkColor: Color = Color(0xFF3B82F6)
     ): AnnotatedString {
         if (raw.isEmpty()) return AnnotatedString("")
-        val looksLikeHtml = raw.contains('<') && raw.contains('>') || raw.contains('&')
-        if (!looksLikeHtml) return AnnotatedString(raw)
+        val capped = NoteLimits.cap(raw)
+        if (!looksLikeHtml(capped)) {
+            return autoLinkPlain(capped, linkColor)
+        }
 
-        // Strip any dangerous tags explicitly before passing to HtmlCompat
-        val sanitized = raw
-            .replace(Regex("(?is)<script[^>]*>.*?</script>"), "")
-            .replace(Regex("(?is)<style[^>]*>.*?</style>"), "")
-            .replace(Regex("(?is)<iframe[^>]*>.*?</iframe>"), "")
-            .replace(Regex("(?i)\\bon\\w+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)"), "")
-
+        val sanitized = sanitizeNoteHtml(capped)
         val spanned: Spanned = HtmlCompat.fromHtml(sanitized, HtmlCompat.FROM_HTML_MODE_LEGACY)
-        return buildAnnotatedString {
+        val formatted = buildAnnotatedString {
             val fullText = spanned.toString().trimEnd('\n')
             append(fullText)
             val maxLen = fullText.length
@@ -90,8 +136,16 @@ object RichTextFormatter {
                         end
                     )
                     is RelativeSizeSpan -> {
-                        val factor = span.sizeChange.coerceIn(0.75f, 1.5f)
+                        val factor = span.sizeChange.coerceIn(0.75f, 1.6f)
                         addStyle(SpanStyle(fontSize = factor.em), start, end)
+                    }
+                    is AlignmentSpan -> {
+                        val align = when (span.alignment) {
+                            Layout.Alignment.ALIGN_CENTER -> TextAlign.Center
+                            Layout.Alignment.ALIGN_OPPOSITE -> TextAlign.End
+                            else -> TextAlign.Start
+                        }
+                        addStyle(ParagraphStyle(textAlign = align), start, end)
                     }
                     is URLSpan -> {
                         val url = span.url
@@ -113,6 +167,52 @@ object RichTextFormatter {
                     }
                 }
             }
+        }
+        return autoLinkAnnotated(formatted, linkColor)
+    }
+
+    private fun autoLinkPlain(raw: String, linkColor: Color): AnnotatedString {
+        if (!URL_REGEX.containsMatchIn(raw)) return AnnotatedString(raw)
+        return buildAnnotatedString {
+            append(raw)
+            addAutoLinks(raw, linkColor)
+        }
+    }
+
+    private fun autoLinkAnnotated(source: AnnotatedString, linkColor: Color): AnnotatedString {
+        val text = source.text
+        if (!URL_REGEX.containsMatchIn(text)) return source
+        return buildAnnotatedString {
+            append(source)
+            addAutoLinks(text, linkColor, existing = source)
+        }
+    }
+
+    private fun AnnotatedString.Builder.addAutoLinks(
+        text: String,
+        linkColor: Color,
+        existing: AnnotatedString? = null
+    ) {
+        URL_REGEX.findAll(text).forEach { match ->
+            val url = match.value.trimEnd('.', ',', ';', ')', ']')
+            if (!isSafeExternalUrl(url)) return@forEach
+            val start = match.range.first
+            val end = start + url.length
+            val alreadyLinked = existing?.getLinkAnnotations(start, end)?.isNotEmpty() == true
+            if (alreadyLinked) return@forEach
+            addLink(
+                LinkAnnotation.Url(
+                    url = url,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline
+                        )
+                    )
+                ),
+                start,
+                end
+            )
         }
     }
 

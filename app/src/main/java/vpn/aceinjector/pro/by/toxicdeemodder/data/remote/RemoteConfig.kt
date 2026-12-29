@@ -50,15 +50,33 @@ object RemoteConfig {
     const val KEY_UNITY_ENABLED = "unity_enabled"
     const val KEY_MAINTENANCE = "maintenance"
     const val KEY_REWARD_MULTIPLIER = "reward_multiplier"
+    const val KEY_WELCOME_GIFT_MINUTES = "welcome_gift_minutes"
+    const val KEY_WELCOME_GIFT_ENABLED = "welcome_gift_enabled"
+    const val KEY_GAMING_FREE_UNLIMITED = "gaming_free_unlimited"
+    const val KEY_GAMING_AD_COOLDOWN_MINUTES = "gaming_ad_cooldown_minutes"
+    const val KEY_GAMING_AD_INTERVAL_MINUTES = "gaming_ad_interval_minutes"
 
     const val FLAG_WALKTHROUGH_TOUR = "walkthrough_tour"
     const val FLAG_REMOTE_CONFIG_DEMO = "remote_config_demo"
+    const val FLAG_GAMING_MODE = "gaming_mode"
 
     data class Maintenance(
         val enabled: Boolean = false,
         val blockConnect: Boolean = false,
-        val message: String = ""
-    )
+        val message: String = "",
+        val title: String = "",
+        val endsAtMs: Long = 0L,
+        val linkUrl: String = "",
+        val linkLabel: String = ""
+    ) {
+        fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+            if (!enabled) return false
+            if (endsAtMs > 0L && nowMs >= endsAtMs) return false
+            return true
+        }
+
+        fun signature(): String = listOf(title, message, blockConnect, endsAtMs, linkUrl, linkLabel).joinToString("|")
+    }
 
     private val DEFAULTS: Map<String, Any> = mapOf(
         KEY_FREE_START_MINUTES to 30,
@@ -73,7 +91,12 @@ object RemoteConfig {
             .put("enabled", false)
             .put("block_connect", false)
             .put("message", ""),
-        KEY_REWARD_MULTIPLIER to 1
+        KEY_REWARD_MULTIPLIER to 1,
+        KEY_WELCOME_GIFT_MINUTES to 360,
+        KEY_WELCOME_GIFT_ENABLED to true,
+        KEY_GAMING_FREE_UNLIMITED to true,
+        KEY_GAMING_AD_COOLDOWN_MINUTES to 10,
+        KEY_GAMING_AD_INTERVAL_MINUTES to 0
     )
 
     private val LOCK = Any()
@@ -228,6 +251,24 @@ object RemoteConfig {
     fun fallbackClaimMinutes(): Int = getInt(KEY_FALLBACK_CLAIM_MINUTES, 30).coerceAtLeast(1)
 
     @JvmStatic
+    fun welcomeGiftMinutes(): Int = getInt(KEY_WELCOME_GIFT_MINUTES, 360).coerceAtLeast(0)
+
+    @JvmStatic
+    fun welcomeGiftEnabled(): Boolean = getBoolean(KEY_WELCOME_GIFT_ENABLED, true)
+
+    @JvmStatic
+    fun gamingFreeUnlimited(): Boolean = getBoolean(KEY_GAMING_FREE_UNLIMITED, true)
+
+    @JvmStatic
+    fun gamingAdCooldownMinutes(): Int = getInt(KEY_GAMING_AD_COOLDOWN_MINUTES, 10).coerceAtLeast(0)
+
+    @JvmStatic
+    fun gamingAdIntervalMinutes(): Int = getInt(KEY_GAMING_AD_INTERVAL_MINUTES, 0).coerceAtLeast(0)
+
+    @JvmStatic
+    fun gamingModeEnabled(): Boolean = isEnabled(FLAG_GAMING_MODE, defaultIfMissing = true)
+
+    @JvmStatic
     fun fallbackCooldownMs(): Long =
         getInt(KEY_FALLBACK_COOLDOWN_HOURS, 2).coerceAtLeast(0) * 60L * 60L * 1000L
 
@@ -255,8 +296,44 @@ object RemoteConfig {
         return Maintenance(
             enabled = json.optBoolean("enabled", false),
             blockConnect = json.optBoolean("block_connect", false),
-            message = json.optString("message", "")
+            message = json.optString("message", ""),
+            title = json.optString("title", ""),
+            endsAtMs = parseEndsAt(json),
+            linkUrl = json.optString("link_url", "").trim(),
+            linkLabel = json.optString("link_label", "").trim()
         )
+    }
+
+    private fun parseEndsAt(json: JSONObject): Long {
+        if (!json.has("ends_at") || json.isNull("ends_at")) return 0L
+        val raw = json.opt("ends_at") ?: return 0L
+        when (raw) {
+            is Number -> {
+                val value = raw.toLong()
+                return if (value in 1L until 10_000_000_000L) value * 1000L else value
+            }
+            is String -> {
+                val text = raw.trim()
+                text.toLongOrNull()?.let { value ->
+                    return if (value in 1L until 10_000_000_000L) value * 1000L else value
+                }
+                val patterns = arrayOf(
+                    "yyyy-MM-dd'T'HH:mm:ssX",
+                    "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    "yyyy-MM-dd HH:mm:ss",
+                    "yyyy-MM-dd"
+                )
+                for (pattern in patterns) {
+                    val parsed = runCatching {
+                        java.text.SimpleDateFormat(pattern, java.util.Locale.US).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }.parse(text)?.time
+                    }.getOrNull()
+                    if (parsed != null && parsed > 0L) return parsed
+                }
+            }
+        }
+        return 0L
     }
 
     @JvmStatic

@@ -26,9 +26,9 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.RichTextFormatter
 class ConnectionAndRichTextTest {
 
     @Test
-    fun `version metadata matches v15`() {
-        assertEquals("15.0", BuildConfig.VERSION_NAME)
-        assertEquals(20261230, BuildConfig.VERSION_CODE)
+    fun `version metadata matches v16`() {
+        assertEquals("16.0", BuildConfig.VERSION_NAME)
+        assertEquals(20261231, BuildConfig.VERSION_CODE)
         assertEquals("vpn.aceinjector.pro.by.toxicdeemodder", BuildConfig.APPLICATION_ID)
     }
 
@@ -218,5 +218,23 @@ class ConnectionAndRichTextTest {
         val links = result.getLinkAnnotations(0, result.length).map { it.item.toString() }
         assertTrue(links.any { it.contains("https://t.me/AceInjectorVPN") })
         assertFalse(links.any { it.contains("javascript:") })
+    }
+
+    @Test
+    fun `RichTextFormatter renders malformed centered config notes and autolinks`() {
+        val html = """<big><big><h3 style="text-align:center";><font color="#ff0000">T</font>est</h3><h5 style="text-align:center";>Join https://t.me/ACEINJECTORVPN</h5></big></big>"""
+        val result = RichTextFormatter.parseSafeHtml(html)
+        assertTrue(result.text.contains("Test"))
+        assertFalse(result.text.contains("<h3"))
+        assertFalse(result.text.contains("style="))
+        val links = result.getLinkAnnotations(0, result.length).map { it.item.toString() }
+        assertTrue(links.any { it.contains("https://t.me/ACEINJECTORVPN") })
+    }
+
+    @Test
+    fun `plain text notes stay plain`() {
+        val plain = "Fast node for Vodacom users"
+        val result = RichTextFormatter.parseSafeHtml(plain)
+        assertEquals(plain, result.text)
     }
 }

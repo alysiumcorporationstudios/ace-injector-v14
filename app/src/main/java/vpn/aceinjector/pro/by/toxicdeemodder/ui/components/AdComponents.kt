@@ -547,6 +547,12 @@ fun RewardedBoostCard(
 ) {
     if (isPremium) return
     val onCooldown = cooldownRemainingSec > 0
+    val rewardPlus = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.plusMinutes(
+        vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.rewardMinutes()
+    )
+    val rewardCompact = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.compactPlus(
+        vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.rewardMinutes()
+    )
 
     AceCard(modifier = modifier.testTag("rewarded_boost_card")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -566,8 +572,8 @@ fun RewardedBoostCard(
                 Text(
                     text = when {
                         onCooldown -> "Next bonus video available in ${cooldownRemainingSec}s"
-                        adState.rewardedReady -> "Ad ready — watch before connecting to add +1 hour"
-                        else -> "Watch an optional video ad to add +1 hour"
+                        adState.rewardedReady -> "Ad ready — watch before connecting to add $rewardPlus"
+                        else -> "Watch an optional video ad to add $rewardPlus"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -614,12 +620,12 @@ fun RewardedBoostCard(
                     adState.rewardedReady -> {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Time (+1 hr)", fontWeight = FontWeight.Bold)
+                        Text("Add Time ($rewardCompact)", fontWeight = FontWeight.Bold)
                     }
                     else -> {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("+1 Hour Ad", fontWeight = FontWeight.Bold)
+                        Text("$rewardCompact Ad", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -655,9 +661,12 @@ fun AdPrivacyConsentDialog(
         },
         title = { Text("Ads & Privacy Preferences") },
         text = {
+            val rewardPlus = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.plusMinutes(
+                vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.rewardMinutes()
+            )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "ACE Injector Pro shows ads to support free VPN time and optional +1 hour video rewards. ACE Premium stays completely ad-free.",
+                    "ACE Injector Pro shows ads to support free VPN time and optional $rewardPlus video rewards. ACE Premium stays completely ad-free.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
@@ -699,6 +708,10 @@ fun AdsUnavailableFallbackDialog(
     onDismiss: () -> Unit
 ) {
     val cooldownMin = ((cooldownRemainingMs + 59_999L) / 60_000L).toInt()
+    val fallbackPlus = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.plusMinutes(
+        vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.fallbackClaimMinutes()
+    )
+    val fallbackMax = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.fallbackMaxPerDay()
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -717,8 +730,8 @@ fun AdsUnavailableFallbackDialog(
                 )
                 Text(
                     text = when {
-                        canClaim -> "Claim +30 minutes free ($claimsRemainingToday of ${UnityAdsManager.FALLBACK_MAX_CLAIMS_PER_DAY} left today)."
-                        claimsRemainingToday <= 0 -> "Daily free-time limit reached (${UnityAdsManager.FALLBACK_MAX_CLAIMS_PER_DAY}/day). Try again tomorrow."
+                        canClaim -> "Claim $fallbackPlus free ($claimsRemainingToday of $fallbackMax left today)."
+                        claimsRemainingToday <= 0 -> "Daily free-time limit reached ($fallbackMax/day). Try again tomorrow."
                         else -> "Next free-time claim available in ${cooldownMin}m ($claimsRemainingToday left today)."
                     },
                     style = MaterialTheme.typography.bodySmall,

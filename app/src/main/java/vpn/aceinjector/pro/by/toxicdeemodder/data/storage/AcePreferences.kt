@@ -90,7 +90,9 @@ data class AppSettingsSnapshot(
     val serverPickerUnlocked: Boolean = false,
     val walkthroughSeen: Boolean = false,
     val selectedAppIcon: String = "default",
-    val newDeviceAlertEnabled: Boolean = true
+    val newDeviceAlertEnabled: Boolean = true,
+    val autoUpdate: Boolean = true,
+    val gamingMode: Boolean = false
 ) {
     companion object {
         const val FREE_LIMIT_MS = 30L * 60L * 1000L
@@ -167,7 +169,7 @@ class AcePreferences(context: Context) {
         proxyHost = prefs.getString("proxy_host", "").orEmpty(),
         proxyPort = prefs.getInt("proxy_port", 8080),
         sniHost = prefs.getString("sni_host", "").orEmpty(),
-        configMessage = prefs.getString("config_msg", "").orEmpty(),
+        configMessage = vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(prefs.getString("config_msg", "").orEmpty()),
         configExpiryMs = prefs.getLong("config_expiry_ms", 0L),
         configLocked = prefs.getBoolean("config_locked", false),
         udpgwAddr = prefs.getString("udpgw_addr", "127.0.0.1:7300").orEmpty(),
@@ -223,7 +225,9 @@ class AcePreferences(context: Context) {
         serverPickerUnlocked = prefs.getBoolean("server_picker_unlocked", false),
         walkthroughSeen = prefs.getBoolean("walkthrough_seen", false),
         selectedAppIcon = prefs.getString("selected_app_icon", "default").orEmpty().ifBlank { "default" },
-        newDeviceAlertEnabled = prefs.getBoolean("new_device_alert_enabled", true)
+        newDeviceAlertEnabled = prefs.getBoolean("new_device_alert_enabled", true),
+        autoUpdate = prefs.getBoolean("auto_update", true),
+        gamingMode = prefs.getBoolean("gaming_mode", false)
     )
 
     fun migrateFreeLimitIfNeeded() {
@@ -334,6 +338,11 @@ class AcePreferences(context: Context) {
         val knownDevs = prefs.getStringSet("known_device_ids", emptySet())?.toSet().orEmpty()
         val devSeeded = prefs.getBoolean("known_devices_seeded", false)
         val migratedFromV14 = prefs.getBoolean("migrated_from_v14", false)
+        val giftEvaluated = prefs.getBoolean("welcome_gift_evaluated", false)
+        val giftGranted = prefs.getBoolean("welcome_gift_granted", false)
+        val giftMinutes = prefs.getInt("welcome_gift_minutes", 0)
+        val giftDialogSeen = prefs.getBoolean("welcome_gift_dialog_seen", false)
+        val freshCandidate = prefs.getBoolean("fresh_install_candidate", false)
         val editor = prefs.edit().clear()
             .putBoolean("onboarded", onboarded)
             .putLong("remaining_free_ms", remaining)
@@ -351,6 +360,12 @@ class AcePreferences(context: Context) {
             .putBoolean("new_device_alert_enabled", true)
             .putBoolean("free_limit_30m_migrated", true)
             .putBoolean("v15_dns_udp_default_migrated", true)
+            .putBoolean("welcome_gift_evaluated", giftEvaluated)
+            .putBoolean("welcome_gift_granted", giftGranted)
+            .putInt("welcome_gift_minutes", giftMinutes)
+            .putBoolean("welcome_gift_dialog_seen", giftDialogSeen)
+            .putBoolean("fresh_install_candidate", freshCandidate)
+            .putBoolean("auto_update", true)
         if (migratedFromV14) {
             editor.putBoolean("migrated_from_v14", true)
         }
@@ -663,13 +678,13 @@ class AcePreferences(context: Context) {
                 putString("slowdns_server", parsed.slowDnsServer)
                 putString("slowdns_pubkey", parsed.slowDnsPubKey)
                 putString("slowdns_ns", parsed.slowDnsNs)
-                putString("config_msg", parsed.message)
+                putString("config_msg", vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(parsed.message))
                 putLong("config_expiry_ms", parsed.expiresAtMs)
                 putBoolean("config_locked", parsed.locked)
             }
             AppliedImport(
                 label = parsed.name,
-                message = parsed.message.ifBlank { message },
+                message = vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(parsed.message.ifBlank { message }),
                 locked = parsed.locked
             )
         }
@@ -685,7 +700,7 @@ class AcePreferences(context: Context) {
                 putString("active_v2ray_id", first.id)
                 putString("current_server_name", first.name.ifBlank { first.badge })
                 putInt("tunnel_method", TunnelMethod.V2RAY.id)
-                putString("config_msg", parsed.message)
+                putString("config_msg", vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(parsed.message))
                 putLong("config_expiry_ms", parsed.expiresAtMs)
                 putBoolean("config_locked", parsed.locked || first.locked)
             }
@@ -695,7 +710,7 @@ class AcePreferences(context: Context) {
                 } else {
                     "${parsed.profiles.size} V2Ray profiles"
                 },
-                message = parsed.message.ifBlank { message },
+                message = vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(parsed.message.ifBlank { message }),
                 locked = parsed.locked || first.locked
             )
         }
