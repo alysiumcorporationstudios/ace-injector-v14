@@ -49,13 +49,28 @@ public final class AccountManager {
      * clock being moved back.
      */
     public static boolean isPremium(Context c) {
+        if (c == null) return false;
+        return vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
+                .isPremiumEffective(c);
+    }
+
+    /** Raw stored plan value without entitlement enforcement (used by PremiumEntitlementManager). */
+    public static String rawPlan(Context c) { return p(c).getString(K_PLAN, "free"); }
+    /** Raw stored plan expiry timestamp without entitlement enforcement. */
+    public static long rawExpiry(Context c) { return p(c).getLong(K_EXPIRY, 0L); }
+    /** Elapsed realtime captured at last verification in ace_account (0 if none). */
+    public static long verifiedElapsed(Context c) { return p(c).getLong(K_VER_EL, -1L); }
+
+    /** Verifies the Keystore HMAC signature over the stored ace_account entitlement tuple. */
+    public static boolean hasValidEntitlementSignature(Context c) {
         SharedPreferences sp = p(c);
+        long at = sp.getLong(K_VER_AT, 0L);
+        if (at == 0L) return true;
         String plan = sp.getString(K_PLAN, "free");
         long expiry = sp.getLong(K_EXPIRY, 0L);
-        if (!"premium".equals(plan)) return false;
-        long now = System.currentTimeMillis();
-        if (expiry != 0L && expiry <= now) return false;
-        return entitlementTrusted(c, sp, plan, expiry, now);
+        long el = sp.getLong(K_VER_EL, 0L);
+        String expected = EntitlementGuard.sign(ent(sp.getString(K_USER, ""), plan, expiry, at, el));
+        return expected.isEmpty() || expected.equals(sp.getString(K_ENT_SIG, ""));
     }
 
     /** True when the plan says premium but the offline grace ran out or the cache is not trusted. */
@@ -171,6 +186,12 @@ public final class AccountManager {
 
     /** Called only with plan data the SERVER just returned; it also restarts the offline grace. */
     public static void setEntitlement(Context c, String plan, long expiry) {
+        setEntitlementFromServer(c, plan, expiry, System.currentTimeMillis(), true);
+    }
+
+    /** Stores server-verified entitlement with authoritative server timestamp and premium_enabled flag. */
+    public static void setEntitlementFromServer(Context c, String plan, long expiry,
+                                                long serverNowMs, boolean premiumEnabled) {
         String pl = plan == null ? "free" : plan;
         SharedPreferences sp = p(c);
         sp.edit().putString(K_PLAN, pl).putLong(K_EXPIRY, expiry).apply();
@@ -179,6 +200,9 @@ public final class AccountManager {
         } else {
             sp.edit().remove(K_VER_AT).remove(K_VER_EL).remove(K_ENT_SIG).apply();
         }
+        vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
+                .recordServerEntitlement(c, pl, expiry, serverNowMs, premiumEnabled,
+                        SystemClock.elapsedRealtime());
     }
 
     /** Stores profile extras loaded from the server (premium_since, referral, created). */

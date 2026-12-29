@@ -3,6 +3,7 @@ package vpn.aceinjector.pro.by.toxicdeemodder.ui.screens
 import android.app.KeyguardManager
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
 import androidx.biometric.BiometricManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -108,7 +109,7 @@ fun SplitTunnelScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val isPremium = state.account.isPremium
+    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
     var query by remember { mutableStateOf("") }
     var bypassMode by remember(state.settings.splitBypassMode) { mutableStateOf(state.settings.splitBypassMode) }
     var selected by remember(state.settings.splitApps) { mutableStateOf(state.settings.splitApps) }
@@ -189,7 +190,7 @@ fun SplitTunnelScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Checkbox(
-                                    checked = checked,
+                                    checked = isPremium && checked,
                                     enabled = isPremium,
                                     onCheckedChange = {
                                         if (isPremium) selected = if (it) selected + pkg else selected - pkg
@@ -216,7 +217,8 @@ fun DnsPresetsScreen(
     onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
-    val isPremium = state.account.isPremium
+    val context = LocalContext.current
+    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
     var primary by remember { mutableStateOf(state.settings.dnsPrimary) }
     var secondary by remember { mutableStateOf(state.settings.dnsSecondary) }
 
@@ -367,7 +369,8 @@ fun ScheduleScreen(
     onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
-    val isPremium = state.account.isPremium
+    val context = LocalContext.current
+    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
     var showAdd by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -430,7 +433,8 @@ fun ScheduleScreen(
                                     )
                                 }
                                 Switch(
-                                    checked = sch.enabled,
+                                    checked = isPremium && sch.enabled,
+                                    enabled = isPremium,
                                     onCheckedChange = { viewModel.toggleSchedule(sch.id, it) }
                                 )
                                 IconButton(onClick = { viewModel.deleteSchedule(sch.id) }) {
@@ -512,8 +516,11 @@ fun DataAlertsScreen(
     onOpenPremium: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val s = state.settings
-    val isPremium = state.account.isPremium
+    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
+    val displayDailyMb = if (isPremium) s.dailyAlertMb else 0
+    val displayMonthlyGb = if (isPremium) s.monthlyAlertGb else 0
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             AceScreenHeader(
@@ -530,12 +537,12 @@ fun DataAlertsScreen(
                 }
                 AceCard {
                     Text(
-                        "Daily alert: ${if (s.dailyAlertMb == 0) "Off" else "${s.dailyAlertMb} MB"}",
+                        "Daily alert: ${if (displayDailyMb == 0) "Off" else "$displayDailyMb MB"}",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(Modifier.height(6.dp))
                     Slider(
-                        value = s.dailyAlertMb.toFloat(),
+                        value = displayDailyMb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("daily_alert_mb", (it.toInt() / 64) * 64) },
                         valueRange = 0f..2048f,
                         enabled = isPremium
@@ -548,12 +555,12 @@ fun DataAlertsScreen(
                 }
                 AceCard {
                     Text(
-                        "Monthly alert: ${if (s.monthlyAlertGb == 0) "Off" else "${s.monthlyAlertGb} GB"}",
+                        "Monthly alert: ${if (displayMonthlyGb == 0) "Off" else "$displayMonthlyGb GB"}",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(Modifier.height(6.dp))
                     Slider(
-                        value = s.monthlyAlertGb.toFloat(),
+                        value = displayMonthlyGb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("monthly_alert_gb", it.toInt()) },
                         valueRange = 0f..100f,
                         enabled = isPremium
@@ -578,7 +585,7 @@ fun AppLockScreen(
 ) {
     val context = LocalContext.current
     val ace = LocalAceColors.current
-    val isPremium = state.account.isPremium
+    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
     val bioReady = remember {
         val bm = BiometricManager.from(context)
         bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
@@ -617,9 +624,9 @@ fun AppLockScreen(
                             )
                         }
                         Switch(
-                            checked = state.settings.appLockEnabled,
+                            checked = isPremium && state.settings.appLockEnabled,
                             onCheckedChange = { viewModel.updateBoolPref("app_lock", it) },
-                            enabled = bioReady || keyguardSecure || state.settings.appLockEnabled
+                            enabled = isPremium && (bioReady || keyguardSecure || state.settings.appLockEnabled)
                         )
                     }
                 }
@@ -638,8 +645,9 @@ fun AppLockScreen(
                             )
                         }
                         Switch(
-                            checked = state.settings.hideRecents,
-                            onCheckedChange = { viewModel.updateBoolPref("hide_recents", it) }
+                            checked = isPremium && state.settings.hideRecents,
+                            onCheckedChange = { viewModel.updateBoolPref("hide_recents", it) },
+                            enabled = isPremium
                         )
                     }
                 }

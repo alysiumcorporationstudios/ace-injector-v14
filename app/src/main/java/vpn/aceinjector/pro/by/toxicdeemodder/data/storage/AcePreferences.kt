@@ -333,7 +333,8 @@ class AcePreferences(context: Context) {
         val dismissedAnns = prefs.getStringSet("dismissed_announcement_ids", emptySet())?.toSet().orEmpty()
         val knownDevs = prefs.getStringSet("known_device_ids", emptySet())?.toSet().orEmpty()
         val devSeeded = prefs.getBoolean("known_devices_seeded", false)
-        prefs.edit().clear()
+        val migratedFromV14 = prefs.getBoolean("migrated_from_v14", false)
+        val editor = prefs.edit().clear()
             .putBoolean("onboarded", onboarded)
             .putLong("remaining_free_ms", remaining)
             .putBoolean("ad_consent_decided", consentDecided)
@@ -350,7 +351,10 @@ class AcePreferences(context: Context) {
             .putBoolean("new_device_alert_enabled", true)
             .putBoolean("free_limit_30m_migrated", true)
             .putBoolean("v15_dns_udp_default_migrated", true)
-            .apply()
+        if (migratedFromV14) {
+            editor.putBoolean("migrated_from_v14", true)
+        }
+        editor.apply()
     }
 
     // ---- Account & PKCE ----

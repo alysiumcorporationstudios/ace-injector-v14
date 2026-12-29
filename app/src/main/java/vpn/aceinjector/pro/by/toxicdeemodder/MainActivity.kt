@@ -263,6 +263,7 @@ class MainActivity : ComponentActivity() {
                         showOptionalUpdate ||
                         showAdConsent ||
                         showAdsUnavailable ||
+                        state.showPremiumExpiredDialog ||
                         state.showDeviceRemovedDialog ||
                         state.pendingNewDeviceAlert != null ||
                         state.activeAnnouncement != null ||
@@ -312,6 +313,19 @@ class MainActivity : ComponentActivity() {
                                 cooldownRemainingMs = vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager.fallbackCooldownRemainingMs(this@MainActivity),
                                 onClaimFreeTime = { viewModel.claimFallbackFreeTime() },
                                 onDismiss = { viewModel.dismissAdsUnavailableDialog() }
+                            )
+                        } else if (state.showPremiumExpiredDialog) {
+                            PremiumExpiredDialog(
+                                onRenew = {
+                                    viewModel.dismissPremiumExpiredNotice()
+                                    val checkoutUrl = BuildConfig.POLAR_CHECKOUT_URL.trim()
+                                    if (checkoutUrl.startsWith("https://")) {
+                                        openExternalUrl(checkoutUrl)
+                                    } else {
+                                        viewModel.requestOpenRoute(Routes.PREMIUM)
+                                    }
+                                },
+                                onDismiss = { viewModel.dismissPremiumExpiredNotice() }
                             )
                         } else if (state.showSshRequiredDialog) {
                             SshCredentialsRequiredDialog(
@@ -912,6 +926,40 @@ private fun UpdateRequiredDialog(
                 ) {
                     Text("Later")
                 }
+            }
+        }
+    )
+}
+
+@Composable
+private fun PremiumExpiredDialog(
+    onRenew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Star, contentDescription = null) },
+        title = { Text("ACE Premium Ended") },
+        text = {
+            Text(
+                "Your ACE Premium has ended. Premium settings were turned off. Renew to restore them.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onRenew,
+                modifier = Modifier.testTag("premium_expired_renew_button")
+            ) {
+                Text("Renew Premium")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("premium_expired_close_button")
+            ) {
+                Text("Close")
             }
         }
     )

@@ -72,6 +72,7 @@ public class MainService extends Service implements SkStatus.StateListener {
 
     connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
     mNotificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+    vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager.startServiceTicker(this);
   }
 
   @Override
@@ -232,6 +233,8 @@ public class MainService extends Service implements SkStatus.StateListener {
     stopTunnelBroadcast();
 
     SkStatus.removeStateListener(this);
+
+    vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager.stopServiceTicker();
   }
 
   @Override

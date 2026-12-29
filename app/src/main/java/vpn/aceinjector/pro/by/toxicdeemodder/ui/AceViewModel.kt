@@ -30,6 +30,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.data.model.ServerUsage
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.TunnelMethod
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.UsageDay
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.V2RayProfile
+import vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
 import vpn.aceinjector.pro.by.toxicdeemodder.data.remote.SupabaseClient
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AppSettingsSnapshot
@@ -118,7 +119,9 @@ data class AceUiState(
     val pendingNewDeviceAlert: DeviceInfo? = null,
     val showDeviceRemovedDialog: Boolean = false,
     val statsEnabled: Boolean = true,
-    val showStatsNoticeDialog: Boolean = false
+    val showStatsNoticeDialog: Boolean = false,
+    val showPremiumExpiredDialog: Boolean = false,
+    val premiumExpiredReason: String = ""
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -195,6 +198,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     init {
         prefs.migrateFreeLimitIfNeeded()
         prefs.migrateNetworkingDefaultsIfNeeded()
+        PremiumEntitlementManager.checkAndEnforce(application)
         // Sync free-time balance between ConnectionTimeManager and UI snapshot
         val realRem = ConnectionTimeManager.remaining(application)
         val effectiveRem = if (realRem == Long.MAX_VALUE) {
@@ -206,7 +210,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 settings = prefs.loadSettings(),
-                account = supabase.currentAccount()
+                account = supabase.currentAccount(),
+                showPremiumExpiredDialog = PremiumEntitlementManager.isExpiredNoticePending(application),
+                premiumExpiredReason = PremiumEntitlementManager.expiredReason(application)
             )
         }
 
@@ -229,13 +235,19 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         refreshUsageData()
         refreshNetwork()
 
-        // Startup server entitlement verification (Keystore HMAC-signed cache)
+        // Startup server entitlement verification (profiles + app_flags.premium_enabled)
+        viewModelScope.launch {
+            PremiumEntitlementManager.stateVersion.collect {
+                syncPrefsState()
+            }
+        }
         if (AccountManager.isAuthenticated(application)) {
             viewModelScope.launch {
                 supabase.loadProfile()
                 syncPrefsState()
             }
         }
+        PremiumEntitlementManager.verifyOnlineAsync(application)
 
         viewModelScope.launch {
             UnityAdsManager.state.collect { ads ->
@@ -277,6 +289,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResumed() {
+        val ctx = getApplication<Application>()
+        PremiumEntitlementManager.checkAndEnforce(ctx)
+        PremiumEntitlementManager.verifyOnlineIfDue(ctx)
         refreshNetwork()
         syncPrefsState()
         val s = _state.value.settings
@@ -814,9 +829,16 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 usageServers = servers,
                 serverPickerUnlocked = prefs.isServerPickerUnlocked(),
                 savedOfflineTweaks = prefs.loadSavedOfflineTweaks(),
-                statsEnabled = com.nusantara.injector.util.StatsReporter.isEnabled(ctx)
+                statsEnabled = com.nusantara.injector.util.StatsReporter.isEnabled(ctx),
+                showPremiumExpiredDialog = PremiumEntitlementManager.isExpiredNoticePending(ctx),
+                premiumExpiredReason = PremiumEntitlementManager.expiredReason(ctx)
             )
         }
+    }
+
+    fun dismissPremiumExpiredNotice() {
+        PremiumEntitlementManager.clearExpiredNotice(getApplication())
+        syncPrefsState()
     }
 
     private fun activeProfileLocked(): Boolean {
@@ -876,7 +898,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     // ---- REAL Tunnel lifecycle ----
     fun canConnect(): Boolean {
         val ctx = getApplication<Application>()
-        return AccountManager.isPremium(ctx) || ConnectionTimeManager.remaining(ctx) > 0L
+        return PremiumEntitlementManager.isPremiumEffective(ctx) || ConnectionTimeManager.remaining(ctx) > 0L
     }
 
     fun startConnection() {
@@ -888,6 +910,8 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             addLog(LogLevel.ERROR, "Connect blocked: app update required")
             return
         }
+        PremiumEntitlementManager.checkAndEnforce(ctx)
+        syncPrefsState()
         if (!canConnect()) {
             emitToast("Free connection time finished. Go unlimited with ACE Premium.")
             addLog(LogLevel.WARNING, "Connect blocked: free time limit reached")
@@ -1706,7 +1730,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Appearance & Settings (Premium gates enforced by AccountManager/EntitlementGuard) ----
     private fun requirePremium(featureName: String): Boolean {
-        if (AccountManager.isPremium(getApplication())) return true
+        if (PremiumEntitlementManager.isPremiumEffective(getApplication())) return true
         emitToast("$featureName is an ACE Premium feature.")
         return false
     }
@@ -1760,7 +1784,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     private val premiumBoolKeys = setOf(
         "data_compression", "auto_ping",
         "kill_switch", "auto_reconnect", "auto_connect_launch", "network_auto_pick",
-        "app_lock", "hide_recents"
+        "app_lock", "hide_recents", "monthly_wrap_enabled"
     )
 
     fun updateBoolPref(key: String, value: Boolean) {
@@ -1795,7 +1819,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateIntPref(key: String, value: Int) {
-        val isPrem = AccountManager.isPremium(getApplication())
+        val isPrem = PremiumEntitlementManager.isPremiumEffective(getApplication())
         if (key == "retry_count" && value > 3 && !isPrem) {
             emitToast("Free plan supports up to 3 retries — upgrade for up to 10.")
             prefs.update { putInt(key, 3) }

@@ -410,11 +410,14 @@ data class AccountProfile(
     val plan: String = "free",
     val planExpiresAtMs: Long = 0L,
     val referralCode: String = "",
-    val invitedCount: Int = 0
+    val invitedCount: Int = 0,
+    val premiumEffective: Boolean? = null
 ) {
     val isPremium: Boolean
-        get() = plan.equals("premium", ignoreCase = true) &&
-            (planExpiresAtMs == 0L || planExpiresAtMs > System.currentTimeMillis())
+        get() = premiumEffective ?: (
+            plan.equals("premium", ignoreCase = true) &&
+                (planExpiresAtMs == 0L || planExpiresAtMs > System.currentTimeMillis())
+            )
 }
 
 data class DeviceInfo(

@@ -10,6 +10,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.data.model.DeviceInfo
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.DnsPreset
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.NotificationItem
 import vpn.aceinjector.pro.by.toxicdeemodder.data.model.ServerEntry
+import vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
 import com.nusantara.injector.account.AccountManager
 import com.nusantara.injector.account.SupabaseAccountClient
@@ -58,7 +59,7 @@ class SupabaseClient(
 
     fun currentAccount(): AccountProfile {
         val authed = AccountManager.isAuthenticated(context)
-        val premium = AccountManager.isPremium(context)
+        val premiumEffective = PremiumEntitlementManager.isPremiumEffective(context)
         val expiry = AccountManager.expiry(context)
         return AccountProfile(
             isAuthenticated = authed,
@@ -67,9 +68,10 @@ class SupabaseClient(
             email = AccountManager.email(context),
             displayName = AccountManager.displayName(context).ifBlank { "Guest session" },
             username = AccountManager.username(context),
-            plan = if (premium) "premium" else "free",
+            plan = if (premiumEffective) "premium" else "free",
             planExpiresAtMs = expiry,
-            referralCode = AccountManager.referralCode(context)
+            referralCode = AccountManager.referralCode(context),
+            premiumEffective = premiumEffective
         )
     }
 
@@ -107,7 +109,11 @@ class SupabaseClient(
                 return@suspendCancellableCoroutine
             }
             SupabaseAccountClient.refreshPlan(context) { ok, message ->
-                val plan = AccountManager.plan(context)
+                if (ok) {
+                    PremiumEntitlementManager.verifyOnlineAsync(context, force = true)
+                }
+                val effective = PremiumEntitlementManager.checkAndEnforce(context)
+                val plan = if (effective) "premium" else "free"
                 val exp = AccountManager.expiry(context)
                 prefs.updatePlan(plan, exp)
                 if (ok) {
@@ -125,6 +131,10 @@ class SupabaseClient(
                 return@suspendCancellableCoroutine
             }
             SupabaseAccountClient.loadProfile(context) { ok, message ->
+                if (ok) {
+                    PremiumEntitlementManager.verifyOnlineAsync(context, force = true)
+                }
+                PremiumEntitlementManager.checkAndEnforce(context)
                 val acct = currentAccount()
                 prefs.updatePlan(acct.plan, acct.planExpiresAtMs)
                 if (ok) {

@@ -3,6 +3,7 @@ package vpn.aceinjector.pro.by.toxicdeemodder.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -361,7 +362,7 @@ fun AccountScreen(
                 }
 
                 item {
-                    val isPremium = state.account.isPremium
+                    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
                     val alertChecked = isPremium && state.settings.newDeviceAlertEnabled
                     AceCard(
                         modifier = Modifier
@@ -404,6 +405,7 @@ fun AccountScreen(
                             }
                             Switch(
                                 checked = alertChecked,
+                                enabled = isPremium,
                                 onCheckedChange = { checked ->
                                     if (!isPremium) {
                                         viewModel.emitToast("New device sign-in alerts require ACE Premium")

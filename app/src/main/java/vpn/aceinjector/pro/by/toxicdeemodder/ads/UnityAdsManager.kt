@@ -1576,7 +1576,6 @@ object UnityAdsManager {
                 loadRewarded(force = true)
                 return
             }
-            consecutiveRewardedFailures = 0
             pendingRewarded = PendingRewardedRequest(
                 activityRef = WeakReference(activity),
                 onRewardEarned = onRewardEarned,

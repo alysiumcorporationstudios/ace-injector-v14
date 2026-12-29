@@ -37,7 +37,7 @@ android {
         applicationId = "vpn.aceinjector.pro.by.toxicdeemodder"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20261226
+        versionCode = 20261229
         versionName = "15.0"
 
         vectorDrawables {
@@ -145,6 +145,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.startio.sdk)

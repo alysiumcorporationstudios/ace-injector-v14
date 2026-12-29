@@ -19,6 +19,7 @@ import com.nusantara.injector.util.UsageRecorder
 import com.nusantara.injector.v2ray.AceV2RayBridge
 import com.nusantara.mdevz.MainCore
 import com.nusantara.mdevz.logger.SkStatus
+import vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
 
 class AceApplication : Application() {
     override fun onCreate() {
@@ -58,33 +59,60 @@ class AceApplication : Application() {
         runCatching { NotificationPollService.schedule(this) }
             .onFailure { android.util.Log.e("ACE_INIT", "NotificationPollService schedule failed", it) }
 
+        // Offline entitlement enforcement & 15-minute WorkManager periodic check (no exact alarms)
+        runCatching { PremiumEntitlementManager.checkAndEnforce(this) }
+            .onFailure { android.util.Log.e("ACE_INIT", "Offline entitlement check failed", it) }
+        runCatching { PremiumEntitlementManager.schedulePeriodicWork(this) }
+            .onFailure { android.util.Log.e("ACE_INIT", "Entitlement WorkManager schedule failed", it) }
+
         // Start.io primary ad network initialization (skipped for Premium users)
         runCatching {
             vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager.initStartIoAtStartup(this)
         }.onFailure { android.util.Log.e("ACE_INIT", "Start.io init failed", it) }
 
-        // Bind connection timer to live SkStatus transitions
+        // Bind connection timer & entitlement verification to live SkStatus transitions
         SkStatus.addStateListener { state, _, _, _, _ ->
             runCatching { ConnectionTimeManager.onState(applicationContext, state) }
                 .onFailure { android.util.Log.e("ACE_INIT", "ConnectionTimeManager state failed", it) }
+            if (state == SkStatus.SSH_CONECTADO) {
+                runCatching { PremiumEntitlementManager.checkAndEnforce(applicationContext) }
+                    .onFailure { android.util.Log.e("ACE_INIT", "SSH_CONECTADO offline entitlement check failed", it) }
+                runCatching {
+                    PremiumEntitlementManager.verifyOnlineAsync(
+                        applicationContext,
+                        force = false,
+                        ignoreConnectivityCheck = true
+                    )
+                }.onFailure { android.util.Log.e("ACE_INIT", "SSH_CONECTADO online entitlement verify failed", it) }
+            }
         }
 
         // Refresh entitlement & cloud state whenever network comes up
         runCatching {
             NetState.listen(this) { online ->
-                if (online && AccountManager.isAuthenticated(applicationContext)) {
-                    runCatching { SupabaseAccountClient.loadProfile(applicationContext, null) }
-                        .onFailure { android.util.Log.e("ACE_INIT", "Profile refresh failed", it) }
-                    runCatching { CloudSyncManager.pushDebounced(applicationContext, "online") }
-                        .onFailure { android.util.Log.e("ACE_INIT", "CloudSync push failed", it) }
+                if (online) {
+                    runCatching {
+                        PremiumEntitlementManager.verifyOnlineAsync(
+                            applicationContext,
+                            force = false,
+                            ignoreConnectivityCheck = false
+                        )
+                    }.onFailure { android.util.Log.e("ACE_INIT", "Online entitlement verify failed", it) }
+                    if (AccountManager.isAuthenticated(applicationContext)) {
+                        runCatching { CloudSyncManager.pushDebounced(applicationContext, "online") }
+                            .onFailure { android.util.Log.e("ACE_INIT", "CloudSync push failed", it) }
+                    }
                 }
             }
         }.onFailure { android.util.Log.e("ACE_INIT", "NetState listener failed", it) }
 
-        // Startup server entitlement verification (Keystore HMAC-signed cache)
-        if (AccountManager.isAuthenticated(this)) {
-            runCatching { SupabaseAccountClient.loadProfile(this, null) }
-                .onFailure { android.util.Log.e("ACE_INIT", "Startup profile load failed", it) }
-        }
+        // Startup server entitlement verification (checks profiles + app_flags.premium_enabled)
+        runCatching {
+            PremiumEntitlementManager.verifyOnlineAsync(
+                this,
+                force = false,
+                ignoreConnectivityCheck = false
+            )
+        }.onFailure { android.util.Log.e("ACE_INIT", "Startup entitlement verify failed", it) }
     }
 }

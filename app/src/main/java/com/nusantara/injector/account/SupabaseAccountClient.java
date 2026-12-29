@@ -141,6 +141,8 @@ public final class SupabaseAccountClient {
                         + URLEncoder.encode(AccountManager.userId(context), "UTF-8")
                         + "&select=display_name,email,plan,plan_expires_at,premium_since,"
                         + "referral_code,created_at", token, "GET");
+                long serverNowMs = c.getDate();
+                if (serverNowMs <= 0L) serverNowMs = System.currentTimeMillis();
                 String body = read(c);
                 JSONArray rows = new JSONArray(body);
                 if (rows.length() > 0) {
@@ -150,7 +152,14 @@ public final class SupabaseAccountClient {
                     if (!expiryText.isEmpty() && !"null".equals(expiryText)) {
                         expiry = parseTimestamp(expiryText);
                     }
-                    AccountManager.setEntitlement(context, row.optString("plan", "free"), expiry);
+                    boolean serverFlag = context.getSharedPreferences(
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences.PREFS_NAME,
+                            Context.MODE_PRIVATE
+                    ).getBoolean(
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager.KEY_PREMIUM_ENABLED_SERVER,
+                            true
+                    );
+                    AccountManager.setEntitlementFromServer(context, row.optString("plan", "free"), expiry, serverNowMs, serverFlag);
                     String name = row.optString("display_name", "");
                     if (!name.isEmpty()) AccountManager.setDisplayName(context, name);
                     AccountManager.setProfileExtras(context,
@@ -193,6 +202,8 @@ public final class SupabaseAccountClient {
                 HttpURLConnection c = open(BASE + "/rest/v1/profiles?id=eq."
                         + URLEncoder.encode(AccountManager.userId(context), "UTF-8")
                         + "&select=plan,plan_expires_at", token, "GET");
+                long serverNowMs = c.getDate();
+                if (serverNowMs <= 0L) serverNowMs = System.currentTimeMillis();
                 String body = read(c);
                 JSONArray rows = new JSONArray(body);
                 if (rows.length() > 0) {
@@ -202,7 +213,14 @@ public final class SupabaseAccountClient {
                     if (!expiryText.isEmpty() && !"null".equals(expiryText)) {
                         expiry = parseTimestamp(expiryText);
                     }
-                    AccountManager.setEntitlement(context, row.optString("plan", "free"), expiry);
+                    boolean serverFlag = context.getSharedPreferences(
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences.PREFS_NAME,
+                            Context.MODE_PRIVATE
+                    ).getBoolean(
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager.KEY_PREMIUM_ENABLED_SERVER,
+                            true
+                    );
+                    AccountManager.setEntitlementFromServer(context, row.optString("plan", "free"), expiry, serverNowMs, serverFlag);
                 }
                 finish(callback, true, "Plan refreshed");
             } catch (Throwable e) {
@@ -220,6 +238,8 @@ public final class SupabaseAccountClient {
                 c = open(BASE + "/rest/v1/rpc/redeem_premium_code", AccountManager.accessToken(context), "POST");
                 c.setDoOutput(true);
                 writeBody(c, body);
+                long serverNowMs = c.getDate();
+                if (serverNowMs <= 0L) serverNowMs = System.currentTimeMillis();
                 String response = read(c);
                 JSONObject result = new JSONObject(response);
                 String expiry = result.optString("expires_at", "");
@@ -227,7 +247,7 @@ public final class SupabaseAccountClient {
                 if (!expiry.isEmpty() && !"null".equals(expiry)) {
                     expiryMs = parseTimestamp(expiry);
                 }
-                AccountManager.setEntitlement(context, "premium", expiryMs);
+                AccountManager.setEntitlementFromServer(context, "premium", expiryMs, serverNowMs, true);
                 finish(callback, true, "Premium activated");
                 com.nusantara.injector.util.FeatureStats.track("code_redeem_ok");
             } catch (Throwable e) {
@@ -310,6 +330,10 @@ public final class SupabaseAccountClient {
         } catch (Throwable e) {
             return -1L;
         }
+    }
+
+    public static long parseTimestampPublic(String value) {
+        return parseTimestamp(value);
     }
 
     private static long parseTimestamp(String value) {

@@ -2,6 +2,7 @@ package vpn.aceinjector.pro.by.toxicdeemodder.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,7 +107,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val ace = LocalAceColors.current
     val s = state.settings
-    val isPremium = state.account.isPremium
+    val isPremium = remember(state.account) { PremiumEntitlementManager.isPremiumEffective(context) }
     var showSshDialog by remember { mutableStateOf(false) }
     var showResetConfigDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
@@ -199,10 +200,10 @@ fun SettingsScreen(
                     SettingsSwitchRow("DNS forwarding", "Forward DNS queries reliably over the tunnel", s.dnsForward, showProBadge = false) {
                         viewModel.updateBoolPref("dns_forward", it)
                     }
-                    SettingsSwitchRow("Data compression", "Compress SSH payload stream", s.dataCompression, showProBadge = !isPremium) {
+                    SettingsSwitchRow("Data compression", "Compress SSH payload stream", isPremium && s.dataCompression, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.updateBoolPref("data_compression", it)
                     }
-                    SettingsSwitchRow("Auto ping keepalive", "Send periodic keepalive to ${s.pingServer}", s.autoPing, showProBadge = !isPremium) {
+                    SettingsSwitchRow("Auto ping keepalive", "Send periodic keepalive to ${s.pingServer}", isPremium && s.autoPing, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.updateBoolPref("auto_ping", it)
                     }
                 }
@@ -211,30 +212,31 @@ fun SettingsScreen(
             item { AceSectionLabel("ACE Features") }
             item {
                 AceCard {
-                    SettingsSwitchRow("Kill switch", "Block leaks if tunnel drops unexpectedly", s.killSwitch, showProBadge = !isPremium) {
+                    SettingsSwitchRow("Kill switch", "Block leaks if tunnel drops unexpectedly", isPremium && s.killSwitch, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.updateBoolPref("kill_switch", it)
                     }
-                    SettingsSwitchRow("Auto-reconnect", "Retry connection automatically on drop", s.autoReconnect, showProBadge = !isPremium) {
+                    SettingsSwitchRow("Auto-reconnect", "Retry connection automatically on drop", isPremium && s.autoReconnect, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.updateBoolPref("auto_reconnect", it)
                     }
-                    SettingsSwitchRow("Auto-connect on launch", "Start last active tunnel when app opens", s.autoConnectLaunch, showProBadge = !isPremium) {
+                    SettingsSwitchRow("Auto-connect on launch", "Start last active tunnel when app opens", isPremium && s.autoConnectLaunch, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.updateBoolPref("auto_connect_launch", it)
                     }
-                    SettingsSwitchRow("Network auto-pick", "Suggest servers for current operator", s.networkAutoPick, showProBadge = !isPremium) {
+                    SettingsSwitchRow("Network auto-pick", "Suggest servers for current operator", isPremium && s.networkAutoPick, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.updateBoolPref("network_auto_pick", it)
                     }
                     Spacer(Modifier.height(6.dp))
+                    val displayRetry = if (isPremium) s.retryCount else s.retryCount.coerceAtMost(3)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Retry attempts: ${s.retryCount}", style = MaterialTheme.typography.labelLarge)
+                        Text("Retry attempts: $displayRetry", style = MaterialTheme.typography.labelLarge)
                         if (!isPremium) {
                             AceChip(label = "MAX 3 FREE", color = AceOnGold, containerColor = AceGold)
                         }
                     }
                     Slider(
-                        value = s.retryCount.toFloat(),
+                        value = displayRetry.toFloat(),
                         onValueChange = { viewModel.updateIntPref("retry_count", it.toInt()) },
-                        valueRange = 1f..10f,
-                        steps = 8
+                        valueRange = if (isPremium) 1f..10f else 1f..3f,
+                        steps = if (isPremium) 8 else 1
                     )
                 }
             }
@@ -274,7 +276,7 @@ fun SettingsScreen(
 
             item {
                 AceInlineBannerCard(
-                    isPremium = state.account.isPremium,
+                    isPremium = isPremium,
                     adsInitialized = state.adState.initialized
                 )
             }
@@ -316,22 +318,24 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                    val displaySendKb = if (isPremium) s.bufferSendKb else 16
+                    val displayRecvKb = if (isPremium) s.bufferRecvKb else 32
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Send buffer: ${s.bufferSendKb} KB", style = MaterialTheme.typography.labelLarge)
+                        Text("Send buffer: $displaySendKb KB", style = MaterialTheme.typography.labelLarge)
                         if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
                     }
                     Slider(
-                        value = s.bufferSendKb.toFloat(),
+                        value = displaySendKb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("buffer_send_kb", it.toInt()) },
                         valueRange = 4f..128f,
                         enabled = isPremium
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Receive buffer: ${s.bufferRecvKb} KB", style = MaterialTheme.typography.labelLarge)
+                        Text("Receive buffer: $displayRecvKb KB", style = MaterialTheme.typography.labelLarge)
                         if (!isPremium) AceChip(label = "PRO", color = AceOnGold, containerColor = AceGold)
                     }
                     Slider(
-                        value = s.bufferRecvKb.toFloat(),
+                        value = displayRecvKb.toFloat(),
                         onValueChange = { viewModel.updateIntPref("buffer_recv_kb", it.toInt()) },
                         valueRange = 4f..256f,
                         enabled = isPremium
@@ -371,7 +375,7 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    SettingsSwitchRow("AMOLED pure black", "True black background in dark mode", s.amoled, showProBadge = !isPremium) {
+                    SettingsSwitchRow("AMOLED pure black", "True black background in dark mode", isPremium && s.amoled, showProBadge = !isPremium, enabled = isPremium) {
                         viewModel.setAmoled(it)
                     }
                     Spacer(Modifier.height(8.dp))
@@ -384,8 +388,9 @@ fun SettingsScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val effectiveAccent = if (isPremium) s.accent else AccentOption.DEFAULT
                         AccentOption.entries.forEach { opt ->
-                            val selected = s.accent == opt
+                            val selected = effectiveAccent == opt
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
@@ -429,9 +434,10 @@ fun SettingsScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val effectiveFont = if (isPremium) s.font else AppFontOption.DEFAULT
                         AppFontOption.entries.forEach { f ->
                             FilterChip(
-                                selected = s.font == f,
+                                selected = effectiveFont == f,
                                 onClick = { viewModel.setFont(f) },
                                 label = { Text(if (!isPremium && f != AppFontOption.DEFAULT) "${f.label} ★" else f.label) }
                             )
@@ -460,8 +466,9 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val effectiveIconId = if (isPremium) s.selectedAppIcon else AppIconOption.DEFAULT.id
                         AppIconOption.entries.forEach { option ->
-                            val isSelected = s.selectedAppIcon.equals(option.id, ignoreCase = true)
+                            val isSelected = effectiveIconId.equals(option.id, ignoreCase = true)
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -556,9 +563,10 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val effectiveSound = if (isPremium) s.notifSound else "chime"
                         listOf("chime" to "Chime", "drop" to "Drop", "ping" to "Ping").forEach { (key, label) ->
                             FilterChip(
-                                selected = s.notifSound == key,
+                                selected = effectiveSound == key,
                                 onClick = { viewModel.setNotifSound(key) },
                                 label = { Text(if (!isPremium && key != "chime") "$label ★" else label) }
                             )
@@ -798,6 +806,7 @@ private fun SettingsSwitchRow(
     subtitle: String,
     checked: Boolean,
     showProBadge: Boolean = false,
+    enabled: Boolean = true,
     tag: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -819,6 +828,6 @@ private fun SettingsSwitchRow(
             }
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
