@@ -628,7 +628,20 @@ fun SettingsScreen(
                 }
             }
 
-            item { AceSectionLabel("About & System") }
+            item { AceSectionLabel("Updates") }
+            item {
+                AceCard {
+                    SettingsSwitchRow(
+                        title = "Auto update",
+                        subtitle = "Download new versions in the background and prompt you to install",
+                        checked = s.autoUpdate,
+                        showProBadge = false,
+                        tag = "settings_auto_update_switch"
+                    ) {
+                        viewModel.setAutoUpdate(it)
+                    }
+                }
+            }
             item {
                 SettingsNavRow(
                     icon = Icons.Filled.Refresh,
@@ -639,6 +652,7 @@ fun SettingsScreen(
                     onClick = { viewModel.checkForAppUpdate(manual = true) }
                 )
             }
+            item { AceSectionLabel("About & System") }
             item {
                 SettingsNavRow(
                     icon = Icons.Filled.Explore,

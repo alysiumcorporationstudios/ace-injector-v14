@@ -158,7 +158,7 @@ fun ExportConfigDialog(
 
                 OutlinedTextField(
                     value = message,
-                    onValueChange = { message = it },
+                    onValueChange = { message = vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(it) },
                     label = { Text("Config message / HTML (optional)") },
                     placeholder = { Text("Plain text or HTML: <b>Credits</b>, <br>, <a href=\"https://...\">Link</a>") },
                     maxLines = 4,
@@ -179,7 +179,7 @@ fun ExportConfigDialog(
                             locked = locked,
                             password = if (usePassword) password else "",
                             expiresAtMs = expiresAt,
-                            message = message.trim()
+                            message = vpn.aceinjector.pro.by.toxicdeemodder.util.NoteLimits.cap(message.trim())
                         )
                     )
                 },
@@ -251,17 +251,15 @@ fun ConfigMessageDialog(
     message: String,
     onDismiss: () -> Unit
 ) {
-    val linkColor = MaterialTheme.colorScheme.primary
-    val formatted = remember(message, linkColor) {
-        RichTextFormatter.parseSafeHtml(message, linkColor = linkColor)
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title.ifBlank { "Config Message" }) },
         text = {
-            Text(
-                text = formatted,
+            ConfigNoteText(
+                note = message,
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fadeColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.verticalScroll(rememberScrollState())
             )
         },

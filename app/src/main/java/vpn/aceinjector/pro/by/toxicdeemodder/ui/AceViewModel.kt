@@ -50,6 +50,8 @@ import com.nusantara.injector.util.TrafficMonitor
 import com.nusantara.mdevz.logger.ConnectionStatus
 import com.nusantara.mdevz.logger.LogItem
 import com.nusantara.mdevz.logger.SkStatus
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -121,7 +123,20 @@ data class AceUiState(
     val statsEnabled: Boolean = true,
     val showStatsNoticeDialog: Boolean = false,
     val showPremiumExpiredDialog: Boolean = false,
-    val premiumExpiredReason: String = ""
+    val premiumExpiredReason: String = "",
+    val updateDownloading: Boolean = false,
+    val updateProgressPercent: Int = 0,
+    val updateDownloadedBytes: Long = 0L,
+    val updateTotalBytes: Long = 0L,
+    val updateReady: Boolean = false,
+    val showInstallPrompt: Boolean = false,
+    val showWelcomeGiftDialog: Boolean = false,
+    val welcomeGiftMinutes: Int = 0,
+    val maintenanceDismissedSignature: String = "",
+    val gamingStats: vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingProbeStats =
+        vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingProbeStats(),
+    val gamingFindingBest: Boolean = false,
+    val showWhatsNewDialog: Boolean = false
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -177,6 +192,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     private var lastVersionCheckMs = 0L
     private var lastAnnouncementCheckMs = 0L
     private var lastDeviceAlertCheckMs = 0L
+    private var gamingProbeJob: Job? = null
+    private var lastGamingAdMs: Long = 0L
+    private var appInForeground: Boolean = true
     private val viewedPostIds = mutableSetOf<Long>()
     private var cachedAnnouncements: List<Announcement> = emptyList()
 
@@ -198,6 +216,30 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     init {
         prefs.migrateFreeLimitIfNeeded()
         prefs.migrateNetworkingDefaultsIfNeeded()
+        val giftGranted = vpn.aceinjector.pro.by.toxicdeemodder.data.account.WelcomeGift.shouldShowDialog(application)
+        if (giftGranted) {
+            _state.update {
+                it.copy(
+                    showWelcomeGiftDialog = true,
+                    welcomeGiftMinutes = vpn.aceinjector.pro.by.toxicdeemodder.data.account.WelcomeGift.grantedMinutes(application)
+                )
+            }
+        }
+        _state.update {
+            it.copy(
+                maintenanceDismissedSignature = prefs.let {
+                    application.getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                        .getString("maintenance_dismissed_sig", "").orEmpty()
+                }
+            )
+        }
+        observeUpdateWork()
+        if (!application.getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .getBoolean("whats_new_v16_seen", false)
+        ) {
+            _state.update { it.copy(showWhatsNewDialog = true) }
+        }
+        startGamingProbeLoop()
         PremiumEntitlementManager.checkAndEnforce(application)
         // Sync free-time balance between ConnectionTimeManager and UI snapshot
         val realRem = ConnectionTimeManager.remaining(application)
@@ -224,7 +266,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             startTrafficMonitorLoop()
         }
 
-        addLog(LogLevel.INFO, "ACE Injector Pro v15 initialized")
+        addLog(LogLevel.INFO, "ACE Injector Pro v16 initialized")
         if (!supabase.isConfigured) {
             addLog(LogLevel.WARNING, "Supabase keys not set — online sync disabled")
         }
@@ -292,6 +334,7 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         PremiumEntitlementManager.checkAndEnforce(ctx)
         PremiumEntitlementManager.verifyOnlineIfDue(ctx)
+        appInForeground = true
         refreshNetwork()
         syncPrefsState()
         val s = _state.value.settings
@@ -319,9 +362,11 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 checkDevicesForAlerts(force = false)
             }
         }
+        refreshUpdateReadyState()
     }
 
     fun onAppBackgrounded() {
+        appInForeground = false
         UnityAdsManager.onAppBackgrounded()
     }
 
@@ -368,7 +413,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                         updateDismissedOptional = if (manual) false else it.updateDismissedOptional
                     )
                 }
-                if (info.updateAvailable) {
+                if (info.updateAvailable &&
+                    _state.value.settings.autoUpdate &&
+                    info.resolvedApkUrl.isNotBlank()
+                ) {
                     vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.enqueueDownload(
                         context = getApplication(),
                         versionCode = info.versionCode,
@@ -378,9 +426,11 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                         versionName = info.latestVersion,
                         title = info.title,
                         message = info.releaseNotes.ifBlank { info.message },
-                        force = info.updateBlocked
+                        force = info.updateBlocked,
+                        apkUrl = info.apkUrl
                     )
                 }
+                refreshUpdateReadyState()
                 if (manual) {
                     emitToast(statusMsg)
                 } else if (info.updateBlocked) {
@@ -421,6 +471,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
         val info = _state.value.versionInfo
         if (info != null && info.updateAvailable) {
+            if (info.resolvedApkUrl.isBlank()) {
+                emitToast("Opening the download page…")
+                return
+            }
             updater.enqueueDownload(
                 context = ctx,
                 versionCode = info.versionCode,
@@ -430,9 +484,86 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 versionName = info.latestVersion,
                 title = info.title,
                 message = info.releaseNotes.ifBlank { info.message },
-                force = info.updateBlocked
+                force = info.updateBlocked,
+                apkUrl = info.apkUrl
             )
             emitToast("Downloading update in the background…")
+        }
+    }
+
+    fun setAutoUpdate(enabled: Boolean) {
+        prefs.update { putBoolean(vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.PREF_AUTO_UPDATE, enabled) }
+        syncPrefsState()
+        if (enabled) {
+            val info = _state.value.versionInfo
+            if (info != null && info.updateAvailable && info.resolvedApkUrl.isNotBlank()) {
+                installOrStartUpdate()
+            }
+        }
+        emitToast(if (enabled) "Auto update is on" else "Auto update is off")
+    }
+
+    fun dismissWelcomeGiftDialog() {
+        vpn.aceinjector.pro.by.toxicdeemodder.data.account.WelcomeGift.markDialogSeen(getApplication())
+        _state.update { it.copy(showWelcomeGiftDialog = false) }
+        syncPrefsState()
+    }
+
+    fun dismissInstallPrompt() {
+        vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.markInstallPromptSeen(getApplication())
+        _state.update { it.copy(showInstallPrompt = false) }
+    }
+
+    fun dismissMaintenanceNotice(signature: String) {
+        getApplication<Application>().getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("maintenance_dismissed_sig", signature)
+            .apply()
+        _state.update { it.copy(maintenanceDismissedSignature = signature) }
+    }
+
+    private fun observeUpdateWork() {
+        viewModelScope.launch {
+            WorkManager.getInstance(getApplication())
+                .getWorkInfosForUniqueWorkFlow(vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.WORK_NAME)
+                .collect { infos ->
+                    val info = infos.firstOrNull()
+                    val running = info?.state == WorkInfo.State.RUNNING || info?.state == WorkInfo.State.ENQUEUED
+                    val progress = info?.progress
+                    _state.update {
+                        it.copy(
+                            updateDownloading = running,
+                            updateProgressPercent = progress?.getInt(
+                                vpn.aceinjector.pro.by.toxicdeemodder.update.ApkUpdateWorker.KEY_PROGRESS_PERCENT,
+                                it.updateProgressPercent
+                            ) ?: it.updateProgressPercent,
+                            updateDownloadedBytes = progress?.getLong(
+                                vpn.aceinjector.pro.by.toxicdeemodder.update.ApkUpdateWorker.KEY_PROGRESS_BYTES,
+                                it.updateDownloadedBytes
+                            ) ?: it.updateDownloadedBytes,
+                            updateTotalBytes = progress?.getLong(
+                                vpn.aceinjector.pro.by.toxicdeemodder.update.ApkUpdateWorker.KEY_PROGRESS_TOTAL,
+                                it.updateTotalBytes
+                            ) ?: it.updateTotalBytes
+                        )
+                    }
+                    if (info?.state == WorkInfo.State.SUCCEEDED) {
+                        refreshUpdateReadyState()
+                    }
+                }
+        }
+    }
+
+    private fun refreshUpdateReadyState() {
+        val ctx = getApplication<Application>()
+        val updater = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
+        val ready = updater.isUpdateReady(ctx)
+        _state.update {
+            it.copy(
+                updateReady = ready,
+                showInstallPrompt = ready && updater.shouldShowInstallPrompt(ctx),
+                updateDownloading = if (ready) false else it.updateDownloading
+            )
         }
     }
 
@@ -554,8 +685,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 lastUpBytes = upNow
 
                 val isPrem = _state.value.account.isPremium
+                val gamingUnlimited = _state.value.settings.gamingMode &&
+                    vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingFreeUnlimited()
                 val ctx = getApplication<Application>()
-                val remMs = if (isPrem) {
+                val remMs = if (isPrem || gamingUnlimited) {
                     _state.value.settings.remainingFreeMs
                 } else {
                     val left = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
@@ -762,8 +895,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 warned5 = false
                 warned2 = false
                 syncPrefsState()
-                addLog(LogLevel.SUCCESS, "Rewarded video completed: +$rewardMinutes minutes added")
-                emitToast("+$rewardMinutes minutes of free VPN time added!")
+                val rewardLabel = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.plusMinutes(rewardMinutes)
+                addLog(LogLevel.SUCCESS, "Rewarded video completed: $rewardLabel added")
+                emitToast("$rewardLabel of free VPN time added!")
             },
             onAdClosed = {
                 triggerRewardedCooldown()
@@ -798,8 +932,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         warned5 = false
         warned2 = false
         syncPrefsState()
-        addLog(LogLevel.SUCCESS, "Fallback free time claimed: +$fallbackMinutes minutes added")
-        emitToast("+$fallbackMinutes minutes of free VPN time added!")
+        val fallbackLabel = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.plusMinutes(fallbackMinutes)
+        addLog(LogLevel.SUCCESS, "Fallback free time claimed: $fallbackLabel added")
+        emitToast("$fallbackLabel of free VPN time added!")
     }
 
     fun dismissAdsUnavailableDialog() {
@@ -940,7 +1075,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     // ---- REAL Tunnel lifecycle ----
     fun canConnect(): Boolean {
         val ctx = getApplication<Application>()
-        return PremiumEntitlementManager.isPremiumEffective(ctx) || ConnectionTimeManager.remaining(ctx) > 0L
+        val gamingUnlimited = _state.value.settings.gamingMode &&
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingFreeUnlimited()
+        return gamingUnlimited || PremiumEntitlementManager.isPremiumEffective(ctx) || ConnectionTimeManager.remaining(ctx) > 0L
     }
 
     fun startConnection() {
@@ -1054,7 +1191,10 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             NotificationHelper.postAlert(ctx, 3001, "Free time finished", "Watch a short video or upgrade to stay connected.")
         } else if (remainingMs <= 1L * 60_000L && !warned2) {
             warned2 = true
-            NotificationHelper.postAlert(ctx, 3002, "1 minute of free time left", "Watch a video for +1 hour or upgrade.")
+            val rewardLabel = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.plusMinutes(
+                vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.rewardMinutes()
+            )
+            NotificationHelper.postAlert(ctx, 3002, "1 minute of free time left", "Watch a video for $rewardLabel or upgrade.")
         } else if (remainingMs <= 5L * 60_000L && !warned5) {
             warned5 = true
             NotificationHelper.postAlert(ctx, 3003, "5 minutes of free time left", "ACE Premium removes the free timer.")
@@ -1286,6 +1426,12 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (server.isPremium && !AccountManager.isPremium(getApplication())) {
             emitToast("Premium server — upgrade to ACE Premium")
+            return false
+        }
+        if (_state.value.settings.gamingMode &&
+            !vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.isPlainSshDirect(server)
+        ) {
+            emitToast("Gaming Mode only supports SSH Direct servers")
             return false
         }
         if (server.isV2Ray && activity != null) {
@@ -1991,6 +2137,176 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     fun maybeShowInterstitial(activity: Activity?) {
         if (activity == null) return
         UnityAdsManager.showInterstitialIfReady(activity, _state.value.account.isPremium)
+    }
+
+    fun setGamingMode(enabled: Boolean) {
+        if (_state.value.connectionState.isActive) {
+            emitToast("Disconnect first to switch modes")
+            return
+        }
+        if (enabled == _state.value.settings.gamingMode) return
+        if (enabled) {
+            val s = _state.value.settings
+            prefs.update {
+                putBoolean("gaming_mode", true)
+                putString("gaming_prev_server_id", s.activeServerId)
+                putString("gaming_prev_server_name", s.activeServerName)
+                putInt("gaming_prev_tunnel_method", s.tunnelMethod.id)
+                putString("gaming_prev_v2ray_id", s.activeV2RayId)
+            }
+            val current = _state.value.servers.find { it.id == s.activeServerId }
+            if (current != null && !vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.isPlainSshDirect(current)) {
+                emitToast("Gaming Mode uses SSH Direct servers only")
+            }
+            com.nusantara.injector.util.StatsReporter.trackEvent("gaming_mode_on", null, null, null)
+        } else {
+            val prefsRaw = getApplication<Application>().getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            val prevId = prefsRaw.getString("gaming_prev_server_id", "").orEmpty()
+            prefs.update { putBoolean("gaming_mode", false) }
+            val previous = (_state.value.servers + _state.value.savedOfflineTweaks).find { it.id == prevId }
+            if (previous != null) {
+                prefs.applyServer(previous)
+            }
+            com.nusantara.injector.util.StatsReporter.trackEvent("gaming_mode_off", null, null, null)
+        }
+        syncPrefsState()
+    }
+
+    fun requestGamingConnect(activity: Activity?) {
+        val ctx = getApplication<Application>()
+        if (_state.value.account.isPremium || activity == null) {
+            startConnection()
+            return
+        }
+        val cooldownMs = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingAdCooldownMinutes() * 60_000L
+        val last = ctx.getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .getLong("gaming_ad_last_shown_ms", 0L)
+        val now = System.currentTimeMillis()
+        if (cooldownMs > 0L && last > 0L && now - last < cooldownMs) {
+            startConnection()
+            return
+        }
+        UnityAdsManager.showInterstitialIfReady(activity, false) {
+            ctx.getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putLong("gaming_ad_last_shown_ms", System.currentTimeMillis())
+                .apply()
+            startConnection()
+        }
+    }
+
+    fun findBestGamingServer() {
+        if (_state.value.connectionState.isActive) {
+            emitToast("Disconnect first to change the server")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(gamingFindingBest = true) }
+            val candidates = (_state.value.servers + _state.value.savedOfflineTweaks)
+                .distinctBy { it.id }
+                .filter { vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.isPlainSshDirect(it) && it.host.isNotBlank() }
+            if (candidates.isEmpty()) {
+                emitToast("No SSH Direct servers available for Gaming Mode")
+                _state.update { it.copy(gamingFindingBest = false) }
+                return@launch
+            }
+            val probed = candidates.map { server ->
+                val ms = vpn.aceinjector.pro.by.toxicdeemodder.data.core.HostProbe.tcpPing(server.host, server.port)
+                server.copy(latencyMs = ms)
+            }
+            _state.update { st ->
+                st.copy(
+                    servers = st.servers.map { existing ->
+                        probed.find { it.id == existing.id } ?: existing
+                    },
+                    gamingFindingBest = false
+                )
+            }
+            val best = vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.pickLowestPing(probed)
+            if (best == null) {
+                emitToast("Could not measure SSH Direct servers")
+            } else {
+                applyServer(best)
+                emitToast("Best server: ${best.name} (${best.latencyMs} ms)")
+            }
+        }
+    }
+
+    fun dismissWhatsNew() {
+        getApplication<Application>().getSharedPreferences(AcePreferences.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("whats_new_v16_seen", true)
+            .apply()
+        _state.update { it.copy(showWhatsNewDialog = false) }
+    }
+
+    private fun startGamingProbeLoop() {
+        gamingProbeJob?.cancel()
+        gamingProbeJob = viewModelScope.launch {
+            val samples = ArrayDeque<Long>()
+            var ok = 0
+            var fail = 0
+            var lastStatsMs = 0L
+            while (true) {
+                val gaming = _state.value.settings.gamingMode &&
+                    vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingModeEnabled()
+                if (gaming) {
+                    val host = _state.value.settings.sshHost
+                    val port = _state.value.settings.sshPort
+                    val ping = if (host.isNotBlank()) {
+                        vpn.aceinjector.pro.by.toxicdeemodder.data.core.HostProbe.tcpPing(host, port)
+                    } else null
+                    if (ping != null) {
+                        ok++
+                        samples.addLast(ping)
+                        while (samples.size > 8) samples.removeFirst()
+                    } else if (host.isNotBlank()) {
+                        fail++
+                    }
+                    val jitter = vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.jitterFrom(samples.toList())
+                    val loss = vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.lossPercent(ok, fail)
+                    val quality = vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.qualityLabel(ping ?: samples.lastOrNull(), jitter, loss)
+                    _state.update {
+                        it.copy(
+                            gamingStats = vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingProbeStats(
+                                pingMs = ping ?: samples.lastOrNull(),
+                                jitterMs = jitter,
+                                packetLossPercent = loss,
+                                samples = ok + fail,
+                                quality = quality
+                            )
+                        )
+                    }
+                    val now = System.currentTimeMillis()
+                    if (samples.isNotEmpty() && now - lastStatsMs >= 60_000L) {
+                        lastStatsMs = now
+                        val avg = samples.average().toInt()
+                        runCatching {
+                            com.nusantara.injector.util.StatsReporter.trackEvent(
+                                "gaming_ping_avg",
+                                null,
+                                avg,
+                                org.json.JSONObject().put("avg_ping_ms", avg)
+                            )
+                        }
+                    }
+                    maybeShowGamingIntervalAd()
+                }
+                delay(3000L)
+            }
+        }
+    }
+
+    private fun maybeShowGamingIntervalAd() {
+        val intervalMin = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingAdIntervalMinutes()
+        if (intervalMin <= 0) return
+        if (!appInForeground) return
+        if (!_state.value.connectionState.isActive) return
+        if (_state.value.account.isPremium) return
+        val now = System.currentTimeMillis()
+        if (now - lastGamingAdMs < intervalMin * 60_000L) return
+        lastGamingAdMs = now
+        _interstitialRequest.tryEmit(Unit)
     }
 
     fun resetConfigSetup() {

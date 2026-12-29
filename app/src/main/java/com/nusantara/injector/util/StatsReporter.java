@@ -1197,7 +1197,7 @@ public final class StatsReporter {
 
     private static String appVersion() {
         String v = vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig.VERSION_NAME;
-        return (v != null && v.length() > 0) ? v : "15.0";
+        return (v != null && v.length() > 0) ? v : "16.0";
     }
 
     private static long cumulativeRx() {

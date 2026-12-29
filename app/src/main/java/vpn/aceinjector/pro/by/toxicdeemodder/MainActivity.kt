@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
@@ -268,6 +269,9 @@ class MainActivity : ComponentActivity() {
                     val showAdsUnavailable = state.adState.showAdsUnavailableDialog && !state.account.isPremium
                     val blockingDialogVisible = mustUpdate ||
                         showOptionalUpdate ||
+                        state.showInstallPrompt ||
+                        state.showWelcomeGiftDialog ||
+                        state.showWhatsNewDialog ||
                         showAdConsent ||
                         showAdsUnavailable ||
                         state.showPremiumExpiredDialog ||
@@ -302,30 +306,47 @@ class MainActivity : ComponentActivity() {
                             UpdateRequiredDialog(
                                 info = versionInfo,
                                 checking = state.versionChecking,
+                                downloading = state.updateDownloading,
+                                progressPercent = state.updateProgressPercent,
+                                downloadedBytes = state.updateDownloadedBytes,
+                                totalBytes = state.updateTotalBytes,
+                                ready = state.updateReady,
                                 onUpdate = {
                                     viewModel.installOrStartUpdate()
                                     val ready = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
                                         .isUpdateReady(this@MainActivity)
-                                    val directApk = versionInfo.downloadUrl.contains(".apk", ignoreCase = true) ||
-                                        versionInfo.apkSha256.isNotBlank()
-                                    if (!ready && !directApk) {
+                                    if (!ready && versionInfo.resolvedApkUrl.isBlank()) {
                                         openExternalUrl(versionInfo.downloadUrl)
                                     }
                                 },
                                 onRetry = { viewModel.checkForAppUpdate(manual = true) },
                                 onDismiss = null
                             )
+                        } else if (state.showInstallPrompt) {
+                            UpdateReadyDialog(
+                                versionName = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
+                                    .readyVersionName(this@MainActivity)
+                                    .ifBlank { versionInfo?.latestVersion.orEmpty() },
+                                onInstall = {
+                                    viewModel.installOrStartUpdate()
+                                    viewModel.dismissInstallPrompt()
+                                },
+                                onDismiss = { viewModel.dismissInstallPrompt() }
+                            )
                         } else if (showOptionalUpdate && versionInfo != null) {
                             UpdateRequiredDialog(
                                 info = versionInfo,
                                 checking = state.versionChecking,
+                                downloading = state.updateDownloading,
+                                progressPercent = state.updateProgressPercent,
+                                downloadedBytes = state.updateDownloadedBytes,
+                                totalBytes = state.updateTotalBytes,
+                                ready = state.updateReady,
                                 onUpdate = {
                                     viewModel.installOrStartUpdate()
                                     val ready = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
                                         .isUpdateReady(this@MainActivity)
-                                    val directApk = versionInfo.downloadUrl.contains(".apk", ignoreCase = true) ||
-                                        versionInfo.apkSha256.isNotBlank()
-                                    if (!ready && !directApk) {
+                                    if (!ready && versionInfo.resolvedApkUrl.isBlank()) {
                                         openExternalUrl(versionInfo.downloadUrl)
                                     }
                                 },
@@ -403,6 +424,13 @@ class MainActivity : ComponentActivity() {
                                     openExternalUrl(url)
                                 },
                                 onClose = { viewModel.dismissAnnouncement(ann) }
+                            )
+                        } else if (state.showWhatsNewDialog) {
+                            WhatsNewV16Dialog(onDismiss = { viewModel.dismissWhatsNew() })
+                        } else if (state.showWelcomeGiftDialog && !state.account.isPremium) {
+                            WelcomeGiftDialog(
+                                minutes = state.welcomeGiftMinutes,
+                                onDismiss = { viewModel.dismissWelcomeGiftDialog() }
                             )
                         } else if (welcomePending) {
                             WelcomeAboutDialog(
@@ -922,9 +950,84 @@ private fun AceAppShell(
 }
 
 @Composable
+private fun WhatsNewV16Dialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("What's new in v16") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("• Gaming Mode: swipe the Home card for live ping, jitter, and SSH Direct servers.")
+                Text("• Auto update: download new versions in the background and install when ready.")
+                Text("• Welcome gift: new installs receive free time once.")
+                Text("• Config notes now render HTML with Read more.")
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss, modifier = Modifier.testTag("whats_new_ok")) { Text("Got it") }
+        }
+    )
+}
+
+@Composable
+private fun WelcomeGiftDialog(
+    minutes: Int,
+    onDismiss: () -> Unit
+) {
+    val amount = vpn.aceinjector.pro.by.toxicdeemodder.util.DurationFormatter.formatMinutes(minutes)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Welcome gift") },
+        text = {
+            Text(
+                vpn.aceinjector.pro.by.toxicdeemodder.data.account.WelcomeGift.dialogMessage(minutes)
+                    .ifBlank { "🎁 Welcome to ACE Injector! You've received $amount of free time as a gift." },
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("welcome_gift_ok")
+            ) { Text("Awesome") }
+        }
+    )
+}
+
+@Composable
+private fun UpdateReadyDialog(
+    versionName: String,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New version has been downloaded") },
+        text = {
+            Text(
+                "Tap to install ACE Injector v${versionName.ifBlank { "?" }}",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(onClick = onInstall, modifier = Modifier.testTag("install_ready_update_button")) {
+                Text("Install")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Later") }
+        }
+    )
+}
+
+@Composable
 private fun UpdateRequiredDialog(
     info: vpn.aceinjector.pro.by.toxicdeemodder.data.remote.SupabaseClient.AppVersionInfo,
     checking: Boolean,
+    downloading: Boolean,
+    progressPercent: Int,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    ready: Boolean,
     onUpdate: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: (() -> Unit)?
@@ -946,6 +1049,35 @@ private fun UpdateRequiredDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (downloading || progressPercent > 0) {
+                    val mbDone = downloadedBytes / (1024.0 * 1024.0)
+                    val mbTotal = totalBytes / (1024.0 * 1024.0)
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { (progressPercent.coerceIn(0, 100) / 100f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = if (totalBytes > 0L) {
+                            String.format(java.util.Locale.US, "%d%% • %.1f / %.1f MB", progressPercent, mbDone, mbTotal)
+                        } else {
+                            String.format(java.util.Locale.US, "%.1f MB downloaded", mbDone)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (ready) {
+                    Text(
+                        "New version has been downloaded. Tap to install ACE Injector v${info.latestVersion}.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else if (info.resolvedApkUrl.isBlank()) {
+                    Text(
+                        "Open the download page to get the latest APK. Join us at https://t.me/AceInjectorVPN while store listings catch up.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         confirmButton = {
@@ -953,7 +1085,14 @@ private fun UpdateRequiredDialog(
                 onClick = onUpdate,
                 modifier = Modifier.testTag("update_now_button")
             ) {
-                Text("Update Now")
+                Text(
+                    when {
+                        ready -> "Install"
+                        downloading -> "Downloading…"
+                        info.resolvedApkUrl.isBlank() -> "Open download page"
+                        else -> "Update Now"
+                    }
+                )
             }
         },
         dismissButton = {

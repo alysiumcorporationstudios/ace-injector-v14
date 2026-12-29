@@ -24,6 +24,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
 import vpn.aceinjector.pro.by.toxicdeemodder.MainActivity
 import vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfigEvaluator
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
+import vpn.aceinjector.pro.by.toxicdeemodder.service.NotificationHelper
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -39,15 +40,19 @@ object AppUpdater {
     private const val TAG = "ACE_UPDATER"
     const val CHANNEL_ID = "ace_update_channel"
     const val NOTIF_ID = 1001
+    const val PROGRESS_NOTIF_ID = 1002
     const val PREF_ALLOW_METERED = "update_allow_metered"
+    const val PREF_AUTO_UPDATE = "auto_update"
     const val PREF_READY_PATH = "update_ready_apk_path"
     const val PREF_READY_CODE = "update_ready_version_code"
     const val PREF_READY_NAME = "update_ready_version_name"
     const val PREF_READY_TITLE = "update_ready_title"
     const val PREF_READY_MESSAGE = "update_ready_message"
     const val PREF_FORCE = "update_ready_force"
+    const val PREF_INSTALL_PROMPT_SEEN = "update_install_prompt_seen_code"
     const val EXTRA_INSTALL_UPDATE = "ace_install_update"
-    private const val WORK_NAME = "ace_apk_update_download"
+    const val WORK_NAME = "ace_apk_update_download"
+    const val DEFAULT_HUMAN_DOWNLOAD_URL = "https://t.me/AceInjectorVPN"
     private const val UPDATE_DIR = "updates"
 
     data class UpdateDecision(
@@ -139,6 +144,33 @@ object AppUpdater {
         return 0
     }
 
+    @JvmStatic
+    fun looksLikeApkUrl(url: String?): Boolean {
+        val raw = url?.trim().orEmpty()
+        if (raw.isBlank()) return false
+        val lower = raw.lowercase(Locale.US)
+        if (!(lower.startsWith("https://") || lower.startsWith("http://"))) return false
+        val path = runCatching { Uri.parse(raw).path.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+        return path.endsWith(".apk") || lower.contains(".apk?") || lower.contains(".apk#")
+    }
+
+    /**
+     * In-app downloader uses apk_url only. Falls back to download_url when that
+     * link clearly points at an APK. Human pages (Telegram, Uptodown) are not used.
+     */
+    @JvmStatic
+    fun resolveApkDownloadUrl(apkUrl: String?, downloadUrl: String?): String {
+        val direct = apkUrl?.trim().orEmpty()
+        if (direct.isNotBlank()) return direct
+        val fallback = downloadUrl?.trim().orEmpty()
+        return if (looksLikeApkUrl(fallback)) fallback else ""
+    }
+
+    @JvmStatic
+    fun isAutoUpdateEnabled(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(PREF_AUTO_UPDATE, true)
+
     fun apkDir(context: Context): File = File(context.cacheDir, UPDATE_DIR).apply { mkdirs() }
 
     fun apkFile(context: Context, versionCode: Int): File =
@@ -166,6 +198,7 @@ object AppUpdater {
                 .remove(PREF_READY_TITLE)
                 .remove(PREF_READY_MESSAGE)
                 .remove(PREF_FORCE)
+                .remove(PREF_INSTALL_PROMPT_SEEN)
                 .apply()
         }
     }
@@ -186,9 +219,11 @@ object AppUpdater {
         versionName: String,
         title: String,
         message: String,
-        force: Boolean
+        force: Boolean,
+        apkUrl: String = ""
     ) {
-        if (downloadUrl.isBlank() || versionCode <= BuildConfig.VERSION_CODE) return
+        val resolved = resolveApkDownloadUrl(apkUrl, downloadUrl)
+        if (resolved.isBlank() || versionCode <= BuildConfig.VERSION_CODE) return
         val appCtx = context.applicationContext
         val allowMetered = appCtx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(PREF_ALLOW_METERED, true)
@@ -199,7 +234,7 @@ object AppUpdater {
             .setInputData(
                 workDataOf(
                     ApkUpdateWorker.KEY_VERSION_CODE to versionCode,
-                    ApkUpdateWorker.KEY_URL to downloadUrl,
+                    ApkUpdateWorker.KEY_URL to resolved,
                     ApkUpdateWorker.KEY_SHA256 to (sha256 ?: ""),
                     ApkUpdateWorker.KEY_SIZE to sizeBytes,
                     ApkUpdateWorker.KEY_VERSION_NAME to versionName,
@@ -210,6 +245,7 @@ object AppUpdater {
             )
             .build()
         WorkManager.getInstance(appCtx).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        showProgressNotification(appCtx, versionName, 0, 0L, sizeBytes)
     }
 
     @JvmStatic
@@ -230,6 +266,7 @@ object AppUpdater {
             .putString(PREF_READY_MESSAGE, message)
             .putBoolean(PREF_FORCE, force)
             .apply()
+        cancelProgressNotification(context)
         showReadyNotification(context, versionName, message)
     }
 
@@ -246,6 +283,25 @@ object AppUpdater {
         val prefs = context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
         val code = prefs.getInt(PREF_READY_CODE, 0)
         return code > BuildConfig.VERSION_CODE && readyApk(context) != null
+    }
+
+    @JvmStatic
+    fun readyVersionName(context: Context): String =
+        context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(PREF_READY_NAME, "").orEmpty()
+
+    @JvmStatic
+    fun shouldShowInstallPrompt(context: Context): Boolean {
+        if (!isUpdateReady(context)) return false
+        val prefs = context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        val readyCode = prefs.getInt(PREF_READY_CODE, 0)
+        return prefs.getInt(PREF_INSTALL_PROMPT_SEEN, 0) != readyCode
+    }
+
+    @JvmStatic
+    fun markInstallPromptSeen(context: Context) {
+        val prefs = context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(PREF_INSTALL_PROMPT_SEEN, prefs.getInt(PREF_READY_CODE, 0)).apply()
     }
 
     @JvmStatic
@@ -279,7 +335,59 @@ object AppUpdater {
         }
     }
 
+    fun showProgressNotification(
+        context: Context,
+        versionName: String,
+        percent: Int,
+        downloadedBytes: Long,
+        totalBytes: Long
+    ) {
+        if (!NotificationHelper.canPost(context)) return
+        ensureChannel(context)
+        val launch = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(
+            context,
+            43,
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val mbDone = downloadedBytes / (1024.0 * 1024.0)
+        val mbTotal = totalBytes / (1024.0 * 1024.0)
+        val text = when {
+            percent < 0 -> "Download interrupted — retrying…"
+            totalBytes > 0L -> String.format(Locale.US, "%d%% • %.1f / %.1f MB", percent.coerceIn(0, 100), mbDone, mbTotal)
+            downloadedBytes > 0L -> String.format(Locale.US, "%.1f MB downloaded", mbDone)
+            else -> "Starting download…"
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        builder.setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Downloading ACE Injector v$versionName")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pending)
+        if (percent in 0..100 && totalBytes > 0L) {
+            builder.setProgress(100, percent, false)
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(PROGRESS_NOTIF_ID, builder.build())
+    }
+
+    fun cancelProgressNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(PROGRESS_NOTIF_ID)
+    }
+
     fun showReadyNotification(context: Context, versionName: String, message: String) {
+        if (!NotificationHelper.canPost(context)) return
         ensureChannel(context)
         val launch = Intent(context, MainActivity::class.java)
             .putExtra(EXTRA_INSTALL_UPDATE, true)
@@ -290,6 +398,7 @@ object AppUpdater {
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val body = "Tap to install ACE Injector v$versionName"
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL_ID)
         } else {
@@ -297,9 +406,9 @@ object AppUpdater {
             Notification.Builder(context)
         }
         builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Update ready – install now?")
-            .setContentText(message.ifBlank { "ACE Injector Pro v$versionName is ready to install." })
-            .setStyle(Notification.BigTextStyle().bigText(message.ifBlank { "ACE Injector Pro v$versionName is ready to install." }))
+            .setContentTitle("New version has been downloaded")
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(message.ifBlank { body }))
             .setAutoCancel(true)
             .setContentIntent(pending)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -310,7 +419,7 @@ object AppUpdater {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(CHANNEL_ID, "App Updates", NotificationManager.IMPORTANCE_HIGH)
-        channel.description = "Notifies when a verified ACE Injector update is ready to install"
+        channel.description = "Download progress and install prompts for ACE Injector updates"
         nm.createNotificationChannel(channel)
     }
 
@@ -337,6 +446,8 @@ object AppUpdater {
             currentVersionName = BuildConfig.VERSION_NAME,
             minVersion = minVer
         )
+        val downloadUrl = row.optString("download_url", "").trim()
+        val apkUrl = row.optString("apk_url", "").trim()
         return ParsedVersion(
             latestVersion = latestVer.ifBlank { BuildConfig.VERSION_NAME },
             minVersion = minVer,
@@ -348,7 +459,9 @@ object AppUpdater {
                 "message",
                 "A newer version of ACE Injector Pro is available. Please update to continue using the app."
             ).ifBlank { "A newer version of ACE Injector Pro is available. Please update to continue using the app." },
-            downloadUrl = row.optString("download_url", "").trim(),
+            downloadUrl = downloadUrl,
+            apkUrl = apkUrl,
+            resolvedApkUrl = resolveApkDownloadUrl(apkUrl, downloadUrl),
             apkSha256 = row.optString("apk_sha256", "").trim(),
             apkSizeBytes = row.optLong("apk_size_bytes", 0L),
             releaseNotes = row.optString("release_notes", "").trim(),
@@ -367,6 +480,8 @@ object AppUpdater {
         val title: String,
         val message: String,
         val downloadUrl: String,
+        val apkUrl: String = "",
+        val resolvedApkUrl: String = "",
         val apkSha256: String,
         val apkSizeBytes: Long,
         val releaseNotes: String,
@@ -388,7 +503,7 @@ object AppUpdater {
             )
             val row = arr.optJSONObject(0) ?: return null
             val parsed = parseVersionRow(row, currentInstallId(context))
-            if (parsed.updateAvailable) {
+            if (parsed.updateAvailable && isAutoUpdateEnabled(context) && parsed.resolvedApkUrl.isNotBlank()) {
                 enqueueDownload(
                     context = context,
                     versionCode = parsed.versionCode,
@@ -398,9 +513,10 @@ object AppUpdater {
                     versionName = parsed.latestVersion,
                     title = parsed.title,
                     message = parsed.releaseNotes.ifBlank { parsed.message },
-                    force = parsed.updateBlocked
+                    force = parsed.updateBlocked,
+                    apkUrl = parsed.apkUrl
                 )
-            } else {
+            } else if (!parsed.updateAvailable) {
                 cleanupOldApks(context)
             }
             parsed

@@ -32,7 +32,7 @@ class RemoteConfigAndUpdaterTest {
         countryName = "South Africa",
         carrier = "Vodacom",
         plan = "free",
-        versionCode = 20261230,
+        versionCode = 20261231,
         nowMs = 1_800_000_000_000L
     )
 
@@ -173,6 +173,28 @@ class RemoteConfigAndUpdaterTest {
         assertFalse(RemoteConfig.maintenance().blockConnect)
         assertEquals("", RemoteConfig.maintenance().message)
         assertEquals(30L * 60L * 1000L, RemoteConfig.freeStartMs())
+        assertEquals(360, RemoteConfig.welcomeGiftMinutes())
+        assertTrue(RemoteConfig.welcomeGiftEnabled())
+        assertTrue(RemoteConfig.gamingFreeUnlimited())
+        assertEquals(10, RemoteConfig.gamingAdCooldownMinutes())
+        assertEquals(0, RemoteConfig.gamingAdIntervalMinutes())
+        assertTrue(RemoteConfig.gamingModeEnabled())
+    }
+
+    @Test
+    fun updater_prefersApkUrlAndIgnoresHumanDownloadPages() {
+        assertEquals(
+            "https://cdn.example.com/ace.apk",
+            AppUpdater.resolveApkDownloadUrl("https://cdn.example.com/ace.apk", "https://t.me/AceInjectorVPN")
+        )
+        assertEquals(
+            "https://cdn.example.com/ace-v16.apk",
+            AppUpdater.resolveApkDownloadUrl("", "https://cdn.example.com/ace-v16.apk")
+        )
+        assertEquals("", AppUpdater.resolveApkDownloadUrl("", "https://t.me/AceInjectorVPN"))
+        assertEquals("", AppUpdater.resolveApkDownloadUrl("", "https://example.com/android"))
+        assertTrue(AppUpdater.looksLikeApkUrl("https://files.example.com/app.apk?token=1"))
+        assertFalse(AppUpdater.looksLikeApkUrl("https://t.me/AceInjectorVPN"))
     }
 
     @Test

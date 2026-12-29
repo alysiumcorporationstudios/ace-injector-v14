@@ -18,14 +18,14 @@
     <string name="ace_premium_until">Premium until %1$s</string>
     <string name="ace_redeem_button">Redeem premium code</string>
     <string name="ace_redeem_guest_note">Sign in with Google to redeem a premium code and sync your plan.</string>
-    <string name="ace_reward_success">+1 hour added — enjoy!</string>
+    <string name="ace_reward_success">Bonus time added — enjoy!</string>
     <string name="ace_sign_in_google">Sign in with Google</string>
     <string name="ace_sign_in_google_to_subscribe">Sign in with Google to subscribe</string>
     <string name="ace_still_free_time">Free time remaining: %1$s</string>
     <string name="ace_subscribe_button">Subscribe to Premium</string>
     <string name="ace_subscribe_guest">Sign in with Google to subscribe</string>
-    <string name="ace_timeup_body">Your free connection time is used up. Watch a short video to get +1 hour, or upgrade to premium for unlimited time.</string>
-    <string name="ace_watch_ad_extra">Watch video • +1 hour</string>
+    <string name="ace_timeup_body">Your free connection time is used up. Watch a short video to get extra time, or upgrade to premium for unlimited time.</string>
+    <string name="ace_watch_ad_extra">Watch video • extra time</string>
     <string name="alert_update_app">Install the latest version</string>
     <string name="app_mobile_info">Version %1$s %2$s</string>
     <string name="app_tile_first_use">Add a profile in the app before using this feature.</string>

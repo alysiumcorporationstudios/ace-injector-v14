@@ -224,7 +224,9 @@ class SupabaseClient(
         val apkSha256: String = "",
         val apkSizeBytes: Long = 0L,
         val releaseNotes: String = "",
-        val rolloutPercent: Int = 100
+        val rolloutPercent: Int = 100,
+        val apkUrl: String = "",
+        val resolvedApkUrl: String = ""
     )
 
     suspend fun fetchAppVersion(): Result<AppVersionInfo?> = withContext(Dispatchers.IO) {
@@ -245,14 +247,16 @@ class SupabaseClient(
                 title = parsed.title,
                 message = parsed.releaseNotes.ifBlank { parsed.message },
                 downloadUrl = parsed.downloadUrl.ifBlank {
-                    "https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android"
+                    vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.DEFAULT_HUMAN_DOWNLOAD_URL
                 },
                 updateAvailable = parsed.updateAvailable,
                 updateBlocked = parsed.updateBlocked,
                 apkSha256 = parsed.apkSha256,
                 apkSizeBytes = parsed.apkSizeBytes,
                 releaseNotes = parsed.releaseNotes,
-                rolloutPercent = parsed.rolloutPercent
+                rolloutPercent = parsed.rolloutPercent,
+                apkUrl = parsed.apkUrl,
+                resolvedApkUrl = parsed.resolvedApkUrl
             )
         }
     }

@@ -153,6 +153,11 @@ fun HomeScreen(
     )
 
     val unreadCount = remember(state.notifications) { state.notifications.count { !it.isRead } }
+    val remoteRevisionHome by vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.revision.collectAsState()
+    val gamingFlagOn = remember(remoteRevisionHome) {
+        vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.gamingModeEnabled()
+    }
+    val gamingActive = gamingFlagOn && state.settings.gamingMode
     val scrollState = rememberScrollState()
     var viewportBounds by remember { mutableStateOf<Rect?>(null) }
     val walkthrough = LocalWalkthroughController.current
@@ -185,7 +190,7 @@ fun HomeScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val remoteRevision by vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.revision.collectAsState()
+        val remoteRevision = remoteRevisionHome
         val maintenance = androidx.compose.runtime.remember(remoteRevision) {
             vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.maintenance()
         }
@@ -201,19 +206,15 @@ fun HomeScreen(
                 demoOn
             )
         }
-        if (maintenance.enabled) {
-            AceCard {
-                Text(
-                    text = "Maintenance",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = AceRed,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = maintenance.message.ifBlank { "ACE Injector is undergoing maintenance." },
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
+        if (maintenance.isActive() &&
+            (maintenance.blockConnect || state.maintenanceDismissedSignature != maintenance.signature())
+        ) {
+            vpn.aceinjector.pro.by.toxicdeemodder.ui.components.MaintenanceNotice(
+                maintenance = maintenance,
+                onDismiss = if (maintenance.blockConnect) null else {
+                    { viewModel.dismissMaintenanceNotice(maintenance.signature()) }
+                }
+            )
         }
         if (demoOn) {
             AceCard {
@@ -281,7 +282,33 @@ fun HomeScreen(
             }
         }
 
-        // Hero Connection Card
+        val connectBlockedMessage = run {
+            val maintenanceNow = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.maintenance()
+            if (maintenanceNow.isActive() && maintenanceNow.blockConnect && !state.connectionState.isActive) {
+                maintenanceNow.message.ifBlank { "ACE Injector is under maintenance. Please try again later." }
+            } else null
+        }
+        fun toggleConnect() {
+            if (state.connectionState.isActive) {
+                viewModel.stopConnection()
+                viewModel.maybeShowInterstitial(context as? Activity)
+            } else if (gamingActive) {
+                viewModel.requestGamingConnect(context as? Activity)
+            } else {
+                val prepIntent = VpnService.prepare(context)
+                if (prepIntent != null) {
+                    vpnPrepareLauncher.launch(prepIntent)
+                } else {
+                    viewModel.startConnection()
+                }
+            }
+        }
+        vpn.aceinjector.pro.by.toxicdeemodder.ui.components.HomeModeCardStack(
+            gamingEnabled = gamingFlagOn,
+            gamingSelected = gamingActive,
+            onSelectGaming = { viewModel.setGamingMode(true) },
+            onSelectVpn = { viewModel.setGamingMode(false) },
+            vpnCard = {
         AceHeroCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -353,6 +380,21 @@ fun HomeScreen(
 
             Spacer(Modifier.height(16.dp))
 
+            val maintenanceNow = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.maintenance()
+            val connectBlocked = maintenanceNow.isActive() && maintenanceNow.blockConnect && !state.connectionState.isActive
+            if (connectBlocked) {
+                Text(
+                    text = maintenanceNow.message.ifBlank { "ACE Injector is under maintenance. Please try again later." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("connect_maintenance_message")
+                )
+            } else {
             Button(
                 onClick = {
                     if (state.connectionState.isActive) {
@@ -386,10 +428,24 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+            }
         }
+            },
+            gamingCard = {
+                vpn.aceinjector.pro.by.toxicdeemodder.ui.components.GamingHeroCard(
+                    connectionState = state.connectionState,
+                    serverName = state.settings.activeServerName,
+                    stats = state.gamingStats,
+                    downSpeedBps = state.traffic.downSpeedBps,
+                    upSpeedBps = state.traffic.upSpeedBps,
+                    connectBlockedMessage = connectBlockedMessage,
+                    onConnectToggle = { toggleConnect() }
+                )
+            }
+        )
 
         // Free-time & optional rewarded video boost
-        if (!state.account.isPremium) {
+        if (!state.account.isPremium && !gamingActive) {
             Box(modifier = Modifier.fillMaxWidth().walkthroughTarget("home_boost_card")) {
                 RewardedBoostCard(
                     adState = state.adState,
@@ -402,6 +458,20 @@ fun HomeScreen(
                         else viewModel.emitToast("Unable to launch video ad right now")
                     },
                     onUpgrade = onOpenPremium
+                )
+            }
+            AceInlineBannerCard(
+                isPremium = state.account.isPremium,
+                adsInitialized = state.adState.initialized
+            )
+        }
+        if (gamingActive && !state.account.isPremium) {
+            AceCard(onClick = onOpenPremium) {
+                Text("Go Pro — remove ads", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Gaming Mode stays free. Premium removes ads.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             AceInlineBannerCard(
@@ -460,11 +530,30 @@ fun HomeScreen(
             }
         }
 
+        if (gamingActive) {
+            AceCard(
+                onClick = { viewModel.findBestGamingServer() },
+                modifier = Modifier.testTag("find_best_gaming_server")
+            ) {
+                Text(
+                    if (state.gamingFindingBest) "Finding best server…" else "Find best server",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Pings SSH Direct servers and selects the lowest latency.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         // Tunnel Method & Quick Actions Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (!gamingActive) {
             AceCard(
                 modifier = Modifier
                     .weight(1f)
@@ -486,6 +575,7 @@ fun HomeScreen(
                     }
                 }
             }
+            }
             AceCard(
                 modifier = Modifier
                     .weight(0.5f)
@@ -499,6 +589,7 @@ fun HomeScreen(
                     Text("Logs", style = MaterialTheme.typography.labelSmall)
                 }
             }
+            if (!gamingActive) {
             AceCard(
                 modifier = Modifier
                     .weight(0.5f)
@@ -512,9 +603,11 @@ fun HomeScreen(
                     Text("ASPIRE", style = MaterialTheme.typography.labelSmall)
                 }
             }
+            }
         }
 
         // Config Card: strictly scoped to the selected TunnelMethod
+        if (!gamingActive) {
         val method = state.settings.tunnelMethod
         val locked = state.settings.configLocked
         val activeV2 = if (method.isV2Ray) {
@@ -547,10 +640,11 @@ fun HomeScreen(
 
             if (state.settings.configMessage.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = state.settings.configMessage,
+                vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ConfigNoteText(
+                    note = state.settings.configMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    fadeColor = MaterialTheme.colorScheme.surface
                 )
             }
 
@@ -665,6 +759,7 @@ fun HomeScreen(
                 )
             }
         }
+        }
     }
 
     if (showUnlockPickerDialog) {
@@ -771,7 +866,16 @@ fun HomeScreen(
             containerColor = MaterialTheme.colorScheme.background
         ) {
             ServerPickerSheetContent(
-                state = state,
+                state = if (gamingActive) {
+                    state.copy(
+                        servers = state.servers.filter {
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.isPlainSshDirect(it)
+                        },
+                        savedOfflineTweaks = state.savedOfflineTweaks.filter {
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.gaming.GamingMode.isPlainSshDirect(it)
+                        }
+                    )
+                } else state,
                 onSelect = { server ->
                     if (viewModel.applyServer(server, context as? android.app.Activity)) showServersSheet = false
                 },
@@ -956,6 +1060,14 @@ private fun ServerPickerSheetContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (server.statusNote.isNotBlank()) {
+                                    vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ConfigNoteText(
+                                        note = server.statusNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fadeColor = MaterialTheme.colorScheme.surface
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onSaveOffline(server, isSavedOffline) },

@@ -32,6 +32,10 @@ class AceApplication : Application() {
         TrafficMonitor.appContext = applicationContext
 
         runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.account.WelcomeGift.captureCandidate(this)
+        }.onFailure { android.util.Log.e("ACE_INIT", "Welcome gift install detection failed", it) }
+
+        runCatching {
             vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences.migrateFromV14IfNeeded(this)
         }.onFailure { android.util.Log.e("ACE_INIT", "v14->v15 prefs migration failed", it) }
 
@@ -58,6 +62,8 @@ class AceApplication : Application() {
             .onFailure { android.util.Log.e("ACE_INIT", "StatsReporter init failed", it) }
         runCatching { vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.init(this) }
             .onFailure { android.util.Log.e("ACE_INIT", "RemoteConfig init failed", it) }
+        runCatching { vpn.aceinjector.pro.by.toxicdeemodder.data.account.WelcomeGift.grantIfEligible(this) }
+            .onFailure { android.util.Log.e("ACE_INIT", "Welcome gift grant failed", it) }
         runCatching { vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.onAppStart(this) }
             .onFailure { android.util.Log.e("ACE_INIT", "AppUpdater startup cleanup failed", it) }
         runCatching { NotificationPollService.schedule(this) }
