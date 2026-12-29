@@ -16,6 +16,9 @@ class EntitlementCheckWorker(
     override suspend fun doWork(): Result {
         PremiumEntitlementManager.checkAndEnforce(applicationContext)
         PremiumEntitlementManager.verifyOnlineIfDue(applicationContext)
+        runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.refreshIfDue(applicationContext)
+        }
         return Result.success()
     }
 }

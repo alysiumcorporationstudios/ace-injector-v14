@@ -220,7 +220,11 @@ class SupabaseClient(
         val message: String,
         val downloadUrl: String,
         val updateAvailable: Boolean,
-        val updateBlocked: Boolean
+        val updateBlocked: Boolean,
+        val apkSha256: String = "",
+        val apkSizeBytes: Long = 0L,
+        val releaseNotes: String = "",
+        val rolloutPercent: Int = 100
     )
 
     suspend fun fetchAppVersion(): Result<AppVersionInfo?> = withContext(Dispatchers.IO) {
@@ -228,33 +232,27 @@ class SupabaseClient(
             if (!isConfigured) error("Supabase backend not configured")
             val arr = AceApi.get("/rest/v1/app_versions?select=*&platform=eq.android&limit=1", context)
             val o = arr.optJSONObject(0) ?: return@runCatching null
-            val latestVer = o.optString("latest_version", BuildConfig.VERSION_NAME).trim()
-            val minVer = o.optString("min_version", "").trim()
-            val remoteCode = o.optInt("version_code", 0)
-            val minCode = o.optInt("min_version_code", 0)
-            val force = o.optBoolean("force_update", true)
-            val isHigher = (remoteCode > 0 && remoteCode > BuildConfig.VERSION_CODE) ||
-                compareSemVer(latestVer, BuildConfig.VERSION_NAME) > 0
-            val belowMin = (minCode > 0 && minCode > BuildConfig.VERSION_CODE) ||
-                (minVer.isNotBlank() && compareSemVer(minVer, BuildConfig.VERSION_NAME) > 0)
-            val blocked = belowMin || (isHigher && force)
+            val parsed = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.parseVersionRow(
+                o,
+                vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.currentInstallId(context)
+            )
             AppVersionInfo(
-                latestVersion = latestVer.ifBlank { BuildConfig.VERSION_NAME },
-                minVersion = minVer,
-                versionCode = remoteCode,
-                minVersionCode = minCode,
-                forceUpdate = force,
-                title = o.optString("title", "Update Required").ifBlank { "Update Required" },
-                message = o.optString(
-                    "message",
-                    "A newer version of ACE Injector Pro is available. Please update to continue using the app."
-                ).ifBlank { "A newer version of ACE Injector Pro is available. Please update to continue using the app." },
-                downloadUrl = o.optString(
-                    "download_url",
+                latestVersion = parsed.latestVersion,
+                minVersion = parsed.minVersion,
+                versionCode = parsed.versionCode,
+                minVersionCode = parsed.minVersionCode,
+                forceUpdate = parsed.forceUpdate,
+                title = parsed.title,
+                message = parsed.releaseNotes.ifBlank { parsed.message },
+                downloadUrl = parsed.downloadUrl.ifBlank {
                     "https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android"
-                ).ifBlank { "https://ace-injector-ssh-v2r-dns-proxy-vpn.en.uptodown.com/android" },
-                updateAvailable = isHigher || belowMin,
-                updateBlocked = blocked
+                },
+                updateAvailable = parsed.updateAvailable,
+                updateBlocked = parsed.updateBlocked,
+                apkSha256 = parsed.apkSha256,
+                apkSizeBytes = parsed.apkSizeBytes,
+                releaseNotes = parsed.releaseNotes,
+                rolloutPercent = parsed.rolloutPercent
             )
         }
     }

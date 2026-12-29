@@ -56,6 +56,10 @@ class AceApplication : Application() {
             .onFailure { android.util.Log.e("ACE_INIT", "NotificationsRepo init failed", it) }
         runCatching { StatsReporter.init(this) }
             .onFailure { android.util.Log.e("ACE_INIT", "StatsReporter init failed", it) }
+        runCatching { vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.init(this) }
+            .onFailure { android.util.Log.e("ACE_INIT", "RemoteConfig init failed", it) }
+        runCatching { vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.onAppStart(this) }
+            .onFailure { android.util.Log.e("ACE_INIT", "AppUpdater startup cleanup failed", it) }
         runCatching { NotificationPollService.schedule(this) }
             .onFailure { android.util.Log.e("ACE_INIT", "NotificationPollService schedule failed", it) }
 
@@ -84,6 +88,13 @@ class AceApplication : Application() {
                         ignoreConnectivityCheck = true
                     )
                 }.onFailure { android.util.Log.e("ACE_INIT", "SSH_CONECTADO online entitlement verify failed", it) }
+                runCatching {
+                    vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.refreshAsync(
+                        applicationContext,
+                        force = false,
+                        ignoreConnectivityCheck = true
+                    )
+                }.onFailure { android.util.Log.e("ACE_INIT", "SSH_CONECTADO remote config refresh failed", it) }
             }
         }
 
@@ -98,6 +109,13 @@ class AceApplication : Application() {
                             ignoreConnectivityCheck = false
                         )
                     }.onFailure { android.util.Log.e("ACE_INIT", "Online entitlement verify failed", it) }
+                    runCatching {
+                        vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.refreshAsync(
+                            applicationContext,
+                            force = false,
+                            ignoreConnectivityCheck = false
+                        )
+                    }.onFailure { android.util.Log.e("ACE_INIT", "Online remote config refresh failed", it) }
                     if (AccountManager.isAuthenticated(applicationContext)) {
                         runCatching { CloudSyncManager.pushDebounced(applicationContext, "online") }
                             .onFailure { android.util.Log.e("ACE_INIT", "CloudSync push failed", it) }

@@ -40,6 +40,7 @@ class PremiumEntitlementTest {
         context.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("ace_features", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("ace_monthly_wrap", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("ace_account", Context.MODE_PRIVATE).edit().clear().commit()
         PremiumEntitlementManager.clockWallProvider = { baseNowMs }
         PremiumEntitlementManager.clockElapsedProvider = { baseElapsedMs }
     }
@@ -241,9 +242,15 @@ class PremiumEntitlementTest {
         KillSwitchManager.setEnabled(context, true)
         AppLockManager.setEnabled(context, true)
         MonthlyWrapManager.setEnabled(context, true)
+        context.getSharedPreferences("ace_monthly_wrap", Context.MODE_PRIVATE)
+            .edit().putBoolean("activity_consent", true).commit()
         context.getSharedPreferences("ace_features", Context.MODE_PRIVATE)
             .edit().putBoolean("hide_recents", true).commit()
         AppIconHelper.applyIcon(context, AppIconOption.GOLD)
+        context.getSharedPreferences("ace_account", Context.MODE_PRIVATE).edit()
+            .putString("plan", "premium")
+            .putLong("plan_expires_at", 0L)
+            .commit()
 
         // First downgrade
         PremiumEntitlementManager.enforceFreeTier(context, EntitlementReason.EXPIRED)
@@ -313,7 +320,7 @@ class PremiumEntitlementTest {
         // Re-subscribe restores all settings and icon, then clears snapshot & notice.
         val restored = PremiumEntitlementManager.restorePremiumSettingsIfNeeded(context)
         assertTrue(restored)
-        assertEquals("", sp.getString(PremiumEntitlementManager.KEY_SAVED_SETTINGS, "still_here"))
+        assertTrue(sp.getString(PremiumEntitlementManager.KEY_SAVED_SETTINGS, "").isNullOrBlank())
         assertFalse(PremiumEntitlementManager.isExpiredNoticePending(context))
         assertTrue(sp.getBoolean("theme_amoled", false))
         assertEquals(3, sp.getInt("theme_accent_index", 0))
@@ -376,5 +383,91 @@ class PremiumEntitlementTest {
         assertFalse(PremiumEntitlementManager.parsePremiumEnabledFlag("""[{"key":"premium_enabled","value":false}]"""))
         assertTrue(PremiumEntitlementManager.parsePremiumEnabledFlag("""[{"key":"other_flag","enabled":false}]"""))
         assertTrue(PremiumEntitlementManager.parsePremiumEnabledFlag(""))
+        assertFalse(PremiumEntitlementManager.parsePremiumEnabledFlag("""[{"name":"premium_enabled","enabled":false}]"""))
+        assertTrue(PremiumEntitlementManager.parsePremiumEnabledFlag("""[{"name":"premium_enabled","enabled":true}]"""))
+        assertTrue(PremiumEntitlementManager.parsePremiumEnabledFlag("""[{"name":"other_flag","enabled":false}]"""))
+    }
+
+    @Test
+    fun upgradeWithoutSavedCheckTime_keepsPremiumActiveAndSeedsTimestamp() {
+        context.getSharedPreferences("ace_account", Context.MODE_PRIVATE).edit()
+            .putString("plan", "premium")
+            .putLong("plan_expires_at", 0L)
+            .commit()
+        val sp = context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit()
+            .putBoolean(PremiumEntitlementManager.KEY_PREMIUM_EFFECTIVE, true)
+            .putBoolean("theme_amoled", true)
+            .commit()
+
+        val effective = PremiumEntitlementManager.checkAndEnforce(context)
+        assertTrue(effective)
+        assertTrue(PremiumEntitlementManager.isPremiumEffective(context))
+        assertFalse(PremiumEntitlementManager.isExpiredNoticePending(context))
+        assertTrue(sp.getLong(PremiumEntitlementManager.KEY_LAST_SERVER_VERIFIED_MS, 0L) > 0L)
+        assertTrue(sp.getBoolean("theme_amoled", false))
+    }
+
+    @Test
+    fun logout_clearsPremiumFlagsWithoutExpiryNotice() {
+        val sp = context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit()
+            .putBoolean(PremiumEntitlementManager.KEY_PREMIUM_EFFECTIVE, true)
+            .putBoolean("premium_had_effective", true)
+            .commit()
+        context.getSharedPreferences("ace_account", Context.MODE_PRIVATE).edit()
+            .putString("plan", "premium")
+            .commit()
+
+        com.nusantara.injector.account.AccountManager.logout(context)
+
+        assertFalse(sp.getBoolean(PremiumEntitlementManager.KEY_PREMIUM_EFFECTIVE, true))
+        assertFalse(sp.getBoolean("premium_had_effective", true))
+        assertFalse(PremiumEntitlementManager.isExpiredNoticePending(context))
+        PremiumEntitlementManager.checkAndEnforce(context)
+        assertFalse(PremiumEntitlementManager.isExpiredNoticePending(context))
+    }
+
+    @Test
+    fun clockTamper_usesDeviceTimeCapturedAtVerification() {
+        val serverNow = baseNowMs
+        val deviceNow = baseNowMs - (10L * 60L * 1000L)
+        val eval = PremiumEntitlementManager.evaluateEntitlement(
+            plan = "premium",
+            planExpiresAtMs = 0L,
+            lastServerVerifiedMs = serverNow,
+            lastVerifiedElapsedMs = baseElapsedMs,
+            premiumEnabledServer = true,
+            nowWallMs = deviceNow,
+            nowElapsedMs = baseElapsedMs + 1_000L,
+            lastVerifiedDeviceWallMs = deviceNow
+        )
+        assertTrue(eval.effective)
+        assertEquals(EntitlementReason.ACTIVE, eval.reason)
+    }
+
+    @Test
+    fun downgrade_disablesFeatureSchedulesAndRestoresThem() {
+        val featureSchedules = JSONArray()
+            .put(JSONObject().put("connect", "08:00").put("enabled", true))
+            .toString()
+        context.getSharedPreferences("ace_features", Context.MODE_PRIVATE)
+            .edit().putString("schedules", featureSchedules).commit()
+        val sp = context.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().putBoolean(PremiumEntitlementManager.KEY_PREMIUM_EFFECTIVE, true).commit()
+
+        PremiumEntitlementManager.enforceFreeTier(context, EntitlementReason.EXPIRED)
+        val disabled = JSONArray(
+            context.getSharedPreferences("ace_features", Context.MODE_PRIVATE).getString("schedules", "[]")
+        )
+        assertFalse(disabled.getJSONObject(0).optBoolean("enabled", true))
+        val saved = JSONObject(sp.getString(PremiumEntitlementManager.KEY_SAVED_SETTINGS, "")!!)
+        assertTrue(saved.optString("feature_schedules").contains("08:00"))
+
+        PremiumEntitlementManager.restorePremiumSettingsIfNeeded(context)
+        val restored = JSONArray(
+            context.getSharedPreferences("ace_features", Context.MODE_PRIVATE).getString("schedules", "[]")
+        )
+        assertTrue(restored.getJSONObject(0).optBoolean("enabled", false))
     }
 }

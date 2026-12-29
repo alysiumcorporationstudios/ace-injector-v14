@@ -37,7 +37,7 @@ android {
         applicationId = "vpn.aceinjector.pro.by.toxicdeemodder"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20261229
+        versionCode = 20261230
         versionName = "15.0"
 
         vectorDrawables {

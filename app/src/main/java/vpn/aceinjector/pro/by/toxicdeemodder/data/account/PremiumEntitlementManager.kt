@@ -75,6 +75,7 @@ object PremiumEntitlementManager {
     const val KEY_PLAN_EXPIRES_AT_MS = "plan_expires_at_ms"
     const val KEY_LAST_SERVER_VERIFIED_MS = "last_server_verified_ms"
     const val KEY_LAST_VERIFIED_ELAPSED_MS = "last_verified_elapsed_ms"
+    const val KEY_LAST_VERIFIED_DEVICE_WALL_MS = "last_verified_device_wall_ms"
     const val KEY_PREMIUM_EFFECTIVE = "premium_effective"
     const val KEY_PREMIUM_ENABLED_SERVER = "premium_enabled_server"
     const val KEY_SAVED_SETTINGS = "premium_saved_settings"
@@ -132,7 +133,8 @@ object PremiumEntitlementManager {
         premiumEnabledServer: Boolean,
         nowWallMs: Long,
         nowElapsedMs: Long,
-        signatureValid: Boolean = true
+        signatureValid: Boolean = true,
+        lastVerifiedDeviceWallMs: Long = lastServerVerifiedMs
     ): EntitlementEvaluation {
         if (!premiumEnabledServer) {
             return EntitlementEvaluation(false, EntitlementReason.SERVER_DISABLED)
@@ -143,10 +145,16 @@ object PremiumEntitlementManager {
         if (!signatureValid) {
             return EntitlementEvaluation(false, EntitlementReason.CLOCK_TAMPER)
         }
+        // Missing check time is an upgrade/legacy case: stay active unless expiry passed.
+        // The 7-day offline grace only applies after a real verification timestamp exists.
         if (lastServerVerifiedMs <= 0L) {
-            return EntitlementEvaluation(false, EntitlementReason.GRACE_EXCEEDED)
+            if (planExpiresAtMs != 0L && planExpiresAtMs <= nowWallMs) {
+                return EntitlementEvaluation(false, EntitlementReason.EXPIRED)
+            }
+            return EntitlementEvaluation(true, EntitlementReason.ACTIVE)
         }
-        if (nowWallMs < lastServerVerifiedMs - CLOCK_ROLLBACK_TOLERANCE_MS) {
+        val deviceAnchorMs = if (lastVerifiedDeviceWallMs > 0L) lastVerifiedDeviceWallMs else lastServerVerifiedMs
+        if (nowWallMs < deviceAnchorMs - CLOCK_ROLLBACK_TOLERANCE_MS) {
             return EntitlementEvaluation(false, EntitlementReason.CLOCK_TAMPER)
         }
 
@@ -199,17 +207,30 @@ object PremiumEntitlementManager {
         val premiumEnabled = sp.getBoolean(KEY_PREMIUM_ENABLED_SERVER, true)
         var verifiedWall = sp.getLong(KEY_LAST_SERVER_VERIFIED_MS, 0L)
         var verifiedEl = sp.getLong(KEY_LAST_VERIFIED_ELAPSED_MS, -1L)
+        var verifiedDeviceWall = sp.getLong(KEY_LAST_VERIFIED_DEVICE_WALL_MS, 0L)
 
-        // One-time seed from legacy ace_account verification timestamp if upgrading from earlier build.
+        // Upgrade path: keep a valid Premium user active when no v15 check time was saved.
         if (verifiedWall <= 0L && plan.equals("premium", ignoreCase = true)) {
             val legacyAt = AccountManager.verifiedAt(appCtx)
             if (legacyAt > 0L) {
                 verifiedWall = legacyAt
                 verifiedEl = AccountManager.verifiedElapsed(appCtx)
+                verifiedDeviceWall = legacyAt
                 sp.edit()
                     .putLong(KEY_PLAN_EXPIRES_AT_MS, expiry)
                     .putLong(KEY_LAST_SERVER_VERIFIED_MS, verifiedWall)
                     .putLong(KEY_LAST_VERIFIED_ELAPSED_MS, verifiedEl)
+                    .putLong(KEY_LAST_VERIFIED_DEVICE_WALL_MS, verifiedDeviceWall)
+                    .apply()
+            } else {
+                verifiedWall = nowWallMs
+                verifiedEl = nowElapsedMs
+                verifiedDeviceWall = nowWallMs
+                sp.edit()
+                    .putLong(KEY_PLAN_EXPIRES_AT_MS, expiry)
+                    .putLong(KEY_LAST_SERVER_VERIFIED_MS, verifiedWall)
+                    .putLong(KEY_LAST_VERIFIED_ELAPSED_MS, verifiedEl)
+                    .putLong(KEY_LAST_VERIFIED_DEVICE_WALL_MS, verifiedDeviceWall)
                     .apply()
             }
         }
@@ -223,7 +244,8 @@ object PremiumEntitlementManager {
             premiumEnabledServer = premiumEnabled,
             nowWallMs = nowWallMs,
             nowElapsedMs = nowElapsedMs,
-            signatureValid = sigValid
+            signatureValid = sigValid,
+            lastVerifiedDeviceWallMs = verifiedDeviceWall
         )
     }
 
@@ -266,15 +288,17 @@ object PremiumEntitlementManager {
         val effectiveFlag = premiumEnabled ?: sp.getBoolean(KEY_PREMIUM_ENABLED_SERVER, true)
         val prevEffective = sp.getBoolean(KEY_PREMIUM_EFFECTIVE, false) || sp.getBoolean(KEY_HAD_EFFECTIVE_PREMIUM, false)
 
+        val deviceWallMs = clockWallProvider()
         val effectiveNow = evaluateEntitlement(
             plan = normalizedPlan,
             planExpiresAtMs = expiresAtMs,
             lastServerVerifiedMs = serverNowMs,
             lastVerifiedElapsedMs = nowElapsedMs,
             premiumEnabledServer = effectiveFlag,
-            nowWallMs = serverNowMs,
+            nowWallMs = deviceWallMs,
             nowElapsedMs = nowElapsedMs,
-            signatureValid = true
+            signatureValid = true,
+            lastVerifiedDeviceWallMs = deviceWallMs
         )
 
         synchronized(LOCK) {
@@ -282,6 +306,7 @@ object PremiumEntitlementManager {
                 .putLong(KEY_PLAN_EXPIRES_AT_MS, expiresAtMs)
                 .putLong(KEY_LAST_SERVER_VERIFIED_MS, serverNowMs)
                 .putLong(KEY_LAST_VERIFIED_ELAPSED_MS, nowElapsedMs)
+                .putLong(KEY_LAST_VERIFIED_DEVICE_WALL_MS, deviceWallMs)
                 .putBoolean(KEY_PREMIUM_ENABLED_SERVER, effectiveFlag)
                 .putBoolean(KEY_PREMIUM_EFFECTIVE, effectiveNow.effective)
                 .putLong(KEY_LAST_ONLINE_CHECK_MS, clockWallProvider())
@@ -376,7 +401,7 @@ object PremiumEntitlementManager {
 
             val editor = sp.edit()
             if (existingSnapshot.isBlank()) {
-                val snapshotJson = capturePremiumSettingsJson(sp).toString()
+                val snapshotJson = capturePremiumSettingsJson(appCtx, sp).toString()
                 editor.putString(KEY_SAVED_SETTINGS, snapshotJson)
             }
 
@@ -429,6 +454,7 @@ object PremiumEntitlementManager {
         runCatching { AppLockManager.setEnabled(appCtx, false) }
         runCatching { MonthlyWrapManager.setEnabled(appCtx, false) }
         runCatching { featuresPrefs(appCtx).edit().putBoolean("hide_recents", false).apply() }
+        runCatching { com.nusantara.injector.util.ScheduleManager.disableAllAndCancel(appCtx) }
 
         // Revert launcher icon alias to default without killing the app.
         runCatching { AppIconHelper.applyIcon(appCtx, AppIconOption.DEFAULT) }
@@ -456,6 +482,7 @@ object PremiumEntitlementManager {
         var restoredAppLock: Boolean? = null
         var restoredHideRecents: Boolean? = null
         var restoredMonthlyWrap: Boolean? = null
+        var restoredFeatureSchedules: String? = null
         var didRestore = false
 
         synchronized(LOCK) {
@@ -532,6 +559,7 @@ object PremiumEntitlementManager {
                         editor.putString("schedules_json", json.optString("schedules_json", "[]"))
                     }
                     didRestore = true
+                    restoredFeatureSchedules = json.optString("feature_schedules", "")
                 }
                 editor.remove(KEY_SAVED_SETTINGS)
             }
@@ -547,6 +575,12 @@ object PremiumEntitlementManager {
         restoredIcon?.let { icon ->
             runCatching { AppIconHelper.applyIcon(appCtx, icon) }
         }
+        restoredFeatureSchedules?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching {
+                val arr = org.json.JSONArray(raw)
+                com.nusantara.injector.util.ScheduleManager.save(appCtx, arr)
+            }
+        }
 
         if (didRestore) {
             Log.i(TAG, "Restored saved Premium settings")
@@ -555,7 +589,7 @@ object PremiumEntitlementManager {
         return didRestore
     }
 
-    private fun capturePremiumSettingsJson(sp: SharedPreferences): JSONObject = JSONObject().apply {
+    private fun capturePremiumSettingsJson(context: Context, sp: SharedPreferences): JSONObject = JSONObject().apply {
         put("theme_amoled", sp.getBoolean("theme_amoled", false))
         put("theme_accent_index", sp.getInt("theme_accent_index", 0))
         put("app_font", sp.getString("app_font", "").orEmpty())
@@ -583,6 +617,10 @@ object PremiumEntitlementManager {
         put("daily_alert_mb", sp.getInt("daily_alert_mb", 0))
         put("monthly_alert_gb", sp.getInt("monthly_alert_gb", 0))
         put("schedules_json", sp.getString("schedules_json", "[]") ?: "[]")
+        put(
+            "feature_schedules",
+            runCatching { com.nusantara.injector.util.ScheduleManager.load(context).toString() }.getOrDefault("[]")
+        )
     }
 
     private fun disableAllSchedulesJson(raw: String): String? = runCatching {
@@ -765,6 +803,10 @@ object PremiumEntitlementManager {
             if (row.has("premium_enabled")) {
                 return row.optBoolean("premium_enabled", true)
             }
+            val name = row.optString("name", "")
+            if (name.equals("premium_enabled", ignoreCase = true)) {
+                return row.optBoolean("enabled", row.optBoolean("value", true))
+            }
             val key = row.optString("key", row.optString("flag_key", ""))
             if (key.equals("premium_enabled", ignoreCase = true)) {
                 return row.optBoolean("enabled", row.optBoolean("value", true))
@@ -824,6 +866,9 @@ object PremiumEntitlementManager {
                 delay(OFFLINE_CHECK_INTERVAL_MS)
                 runCatching { checkAndEnforce(appCtx) }
                 runCatching { verifyOnlineIfDue(appCtx) }
+                runCatching {
+                    vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.refreshIfDue(appCtx)
+                }
             }
         }
     }
@@ -832,5 +877,28 @@ object PremiumEntitlementManager {
     fun stopServiceTicker() {
         serviceTickerJob?.cancel()
         serviceTickerJob = null
+    }
+
+    /**
+     * Clears local Premium session flags after logout or account switch without
+     * showing the expiry notice or sending premium_expired.
+     */
+    @JvmStatic
+    fun clearOnLogoutOrAccountSwitch(context: Context) {
+        val appCtx = context.applicationContext
+        synchronized(LOCK) {
+            v15Prefs(appCtx).edit()
+                .putBoolean(KEY_PREMIUM_EFFECTIVE, false)
+                .putBoolean(KEY_HAD_EFFECTIVE_PREMIUM, false)
+                .putBoolean(KEY_DOWNGRADED, false)
+                .putBoolean(KEY_EXPIRED_NOTICE_PENDING, false)
+                .remove(KEY_EXPIRED_REASON)
+                .remove(KEY_LAST_SERVER_VERIFIED_MS)
+                .remove(KEY_LAST_VERIFIED_ELAPSED_MS)
+                .remove(KEY_LAST_VERIFIED_DEVICE_WALL_MS)
+                .remove(KEY_PLAN_EXPIRES_AT_MS)
+                .apply()
+        }
+        bumpStateVersion()
     }
 }

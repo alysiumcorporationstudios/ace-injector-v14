@@ -164,6 +164,11 @@ public final class AccountManager {
     public static void setGuest(Context c) {
         p(c).edit().clear().putBoolean(K_ONBOARDED, true).putBoolean(K_GUEST, true)
                 .putString(K_NAME, "Guest").putString(K_PLAN, "free").apply();
+        try {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
+                    .clearOnLogoutOrAccountSwitch(c);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void saveSession(Context c, String access, String refresh, String user,
@@ -182,6 +187,13 @@ public final class AccountManager {
                     .remove(K_VER_AT).remove(K_VER_EL).remove(K_ENT_SIG);
         }
         e.apply();
+        if (!sameUser) {
+            try {
+                vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
+                        .clearOnLogoutOrAccountSwitch(c);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /** Called only with plan data the SERVER just returned; it also restarts the offline grace. */
@@ -226,5 +238,10 @@ public final class AccountManager {
         }
         boolean onboarded = isOnboarded(c);
         p(c).edit().clear().putBoolean(K_ONBOARDED, onboarded).apply();
+        try {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
+                    .clearOnLogoutOrAccountSwitch(c);
+        } catch (Throwable ignored) {
+        }
     }
 }

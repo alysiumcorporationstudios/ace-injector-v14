@@ -28,7 +28,7 @@ class ConnectionAndRichTextTest {
     @Test
     fun `version metadata matches v15`() {
         assertEquals("15.0", BuildConfig.VERSION_NAME)
-        assertEquals(20261226, BuildConfig.VERSION_CODE)
+        assertEquals(20261230, BuildConfig.VERSION_CODE)
         assertEquals("vpn.aceinjector.pro.by.toxicdeemodder", BuildConfig.APPLICATION_ID)
     }
 

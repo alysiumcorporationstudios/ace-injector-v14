@@ -61,46 +61,27 @@ public class UpdateCheckService extends Service {
                     return;
                 }
 
-                String urlWithCacheBuster = VERSION_URL + "?t=" + System.currentTimeMillis();
-                URL url = new URL(urlWithCacheBuster);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
-                conn.setUseCaches(false);
-                conn.setRequestProperty("Cache-Control", "no-cache");
-
-                if (conn.getResponseCode() != 200) {
+                vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.ParsedVersion parsed =
+                        vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.checkFromSupabaseBlocking(this);
+                if (parsed == null) {
                     return;
                 }
-
-                BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream()));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null)
-                    sb.append(line);
-                reader.close();
-
-                JSONObject json = new JSONObject(sb.toString());
-                int latestCode = json.getInt("versionCode");
-                String latestName = json.getString("versionName");
-                String message = json.optString("updateMessage", "New update available!");
-                String apkUrl = json.getString("apkUrl");
-
+                int latestCode = parsed.getVersionCode();
+                String latestName = parsed.getLatestVersion();
+                String message = parsed.getMessage();
+                String apkUrl = parsed.getDownloadUrl();
                 int currentCode = getCurrentVersionCode();
 
-                if (latestCode > currentCode) {
-                    // Save the force-update flag so the app forces it on next launch
+                if (parsed.getUpdateAvailable() && latestCode > currentCode) {
                     savePending(latestCode, latestName, message, apkUrl);
-
                     SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
                     int lastNotified = prefs.getInt("last_notified_version", 0);
-                    if (latestCode != lastNotified) {
+                    if (latestCode != lastNotified
+                            && !vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.isUpdateReady(this)) {
                         prefs.edit().putInt("last_notified_version", latestCode).apply();
                         showNotification(latestName, message, apkUrl);
                     }
                 } else {
-                    // Up to date, so clear the flag and any old notification
                     clearPending();
                     NotificationManager nm = (NotificationManager) getSystemService(
                             Context.NOTIFICATION_SERVICE);

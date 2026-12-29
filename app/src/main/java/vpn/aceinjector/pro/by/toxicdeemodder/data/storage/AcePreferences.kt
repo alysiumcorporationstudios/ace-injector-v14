@@ -423,6 +423,8 @@ class AcePreferences(context: Context) {
             putLong("plan_expires_at", 0L)
             putBoolean("is_guest", true)
         }
+        vpn.aceinjector.pro.by.toxicdeemodder.data.account.PremiumEntitlementManager
+            .clearOnLogoutOrAccountSwitch(appContext)
     }
 
     // ---- Schedules ----

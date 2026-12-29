@@ -48,6 +48,43 @@ public final class ScheduleManager {
         CloudSyncManager.pushDebounced(c, "schedules");
     }
 
+    /** Disables every stored schedule and cancels its AlarmManager alarms. */
+    public static void disableAllAndCancel(Context c) {
+        JSONArray schedules = load(c);
+        for (int i = 0; i < schedules.length(); i++) {
+            JSONObject s = schedules.optJSONObject(i);
+            if (s != null) {
+                try {
+                    s.put("enabled", false);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        p(c).edit().putString("schedules", schedules.toString()).apply();
+        cancelAll(c);
+    }
+
+    /** Cancels connect/disconnect alarms for up to 5 schedules. */
+    public static void cancelAll(Context c) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        for (int i = 0; i < 5; i++) {
+            cancelAlarm(c, am, ACTION_CONNECT, 5000 + i);
+            cancelAlarm(c, am, ACTION_DISCONNECT, 6000 + i);
+        }
+    }
+
+    private static void cancelAlarm(Context c, AlarmManager am, String action, int requestCode) {
+        Intent intent = new Intent(c, ScheduleReceiver.class).setAction(action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getBroadcast(c, requestCode, intent, flags);
+        try {
+            am.cancel(pi);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Receivers re-arm themselves after firing (next week's occurrence). */
     public static void rearmAll(Context c) {
         JSONArray schedules = load(c);
@@ -55,6 +92,7 @@ public final class ScheduleManager {
         for (int i = 0; i < schedules.length() && i < 5; i++) {
             JSONObject s = schedules.optJSONObject(i);
             if (s == null) continue;
+            if (!s.optBoolean("enabled", true)) continue;
             scheduleNextConnect(c, i, s);
             if (s.optString("disconnect", "").length() == 5) {
                 scheduleNextDisconnect(c, i, s);
