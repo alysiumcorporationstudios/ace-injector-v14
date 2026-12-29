@@ -17,8 +17,8 @@ public final class ConnectionTimeManager {
     private static final String PREFS = "ace_connection_time";
     private static final String REMAINING = "remaining_ms";
     private static final String STARTED = "session_started_ms";
-    public static final long FREE_LIMIT_MS = 10L * 60L * 1000L;
-    public static final long HOUR_MS = 30L * 60L * 1000L;
+    public static final long FREE_LIMIT_MS = 30L * 60L * 1000L;
+    public static final long HOUR_MS = 60L * 60L * 1000L;
     /** Low-time warning thresholds (once per balance, reset when time is added). */
     private static final long WARN_15_MS = 5L * 60L * 1000L;
     private static final long WARN_5_MS = 60L * 1000L;
@@ -73,7 +73,7 @@ public final class ConnectionTimeManager {
             if (!sp.getBoolean(WARNED_5, false)) {
                 sp.edit().putBoolean(WARNED_5, true).apply();
                 com.nusantara.injector.util.LiveNotifications.postTimeAlert(c,
-                        "5 minutes of free time left",
+                        "1 minute of free time left",
                         "Your free connection time is almost finished. Watch an ad to add 1 hour.");
             }
             return;
@@ -81,7 +81,7 @@ public final class ConnectionTimeManager {
         if (left <= WARN_15_MS && !sp.getBoolean(WARNED_15, false)) {
             sp.edit().putBoolean(WARNED_15, true).apply();
             com.nusantara.injector.util.LiveNotifications.postTimeAlert(c,
-                    "15 minutes of free time left",
+                    "5 minutes of free time left",
                     "Your free connection time is running low. Premium removes the limit.");
         }
     }
@@ -124,18 +124,27 @@ public final class ConnectionTimeManager {
     }
 
     /**
-     * Reward: one extra hour, stacked on top of the current balance (it may exceed
-     * the 3h base). The caller guarantees a reward ad was actually watched.
+     * Reward: one extra hour (60 minutes), stacked on top of the current balance.
+     * The caller guarantees a reward ad was actually watched.
      */
     public static synchronized void addHour(Context c) {
-        if (AccountManager.isPremium(c)) return;
+        addMinutes(c, 60);
+    }
+
+    /**
+     * Credits an arbitrary number of minutes without triggering low-time warnings.
+     * Used for normal rewarded ads (+60m) and the network-unavailable fallback (+30m).
+     */
+    public static synchronized void addMinutes(Context c, int minutes) {
+        if (AccountManager.isPremium(c) || minutes <= 0) return;
         // settle without checkWarnings: crediting time must not fire a low-time alert
         long left = p(c).getLong(REMAINING, FREE_LIMIT_MS), start = p(c).getLong(STARTED, 0L);
         if (start > 0) {
             left = Math.max(0L, left - (System.currentTimeMillis() - start));
         }
         if (left <= 0L) left = 0L;
-        p(c).edit().putLong(REMAINING, left + HOUR_MS)
+        long addMs = minutes * 60L * 1000L;
+        p(c).edit().putLong(REMAINING, left + addMs)
                 .putLong(STARTED, start == 0L ? 0L : System.currentTimeMillis())
                 .remove(WARNED_0).remove(WARNED_5).remove(WARNED_15).apply();
         // keep the consumed-time accounting consistent while a session is running

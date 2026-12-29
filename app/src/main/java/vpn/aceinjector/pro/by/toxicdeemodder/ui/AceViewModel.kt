@@ -116,7 +116,9 @@ data class AceUiState(
     val walkthroughReplayTick: Int = 0,
     val activeAnnouncement: Announcement? = null,
     val pendingNewDeviceAlert: DeviceInfo? = null,
-    val showDeviceRemovedDialog: Boolean = false
+    val showDeviceRemovedDialog: Boolean = false,
+    val statsEnabled: Boolean = true,
+    val showStatsNoticeDialog: Boolean = false
 )
 
 class AceViewModel(application: Application) : AndroidViewModel(application) {
@@ -137,7 +139,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             usageServers = usageStore.loadServers(),
             supabaseConfigured = supabase.isConfigured,
             serverPickerUnlocked = prefs.isServerPickerUnlocked(),
-            savedOfflineTweaks = prefs.loadSavedOfflineTweaks()
+            savedOfflineTweaks = prefs.loadSavedOfflineTweaks(),
+            statsEnabled = com.nusantara.injector.util.StatsReporter.isEnabled(application),
+            showStatsNoticeDialog = com.nusantara.injector.util.StatsReporter.shouldShowNotice(application)
         )
     )
     val state: StateFlow<AceUiState> = _state.asStateFlow()
@@ -284,6 +288,9 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 consentGranted = s.adConsentGranted,
                 isPremium = false
             )
+            if (!RealEngineBridge.isTunnelActive()) {
+                UnityAdsManager.precacheRewardedIfReady(getApplication())
+            }
         }
         if (supabase.isConfigured) {
             refreshNotificationsQuietly()
@@ -693,14 +700,14 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             activity = activity,
             onRewardEarned = {
                 val ctx = getApplication<Application>()
-                ConnectionTimeManager.addHour(ctx) // +30 minutes in ConnectionTimeManager
+                ConnectionTimeManager.addHour(ctx) // +1 hour (60 minutes)
                 val next = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
                 prefs.update { putLong("remaining_free_ms", next) }
                 warned5 = false
                 warned2 = false
                 syncPrefsState()
-                addLog(LogLevel.SUCCESS, "Rewarded video completed: +30 minutes added")
-                emitToast("+30 minutes of free VPN time added!")
+                addLog(LogLevel.SUCCESS, "Rewarded video completed: +1 hour added")
+                emitToast("+1 hour of free VPN time added!")
             },
             onAdClosed = {
                 triggerRewardedCooldown()
@@ -710,6 +717,60 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 emitToast(msg)
             }
         )
+    }
+
+    fun claimFallbackFreeTime() {
+        val ctx = getApplication<Application>()
+        if (_state.value.account.isPremium) {
+            UnityAdsManager.dismissAdsUnavailableDialog()
+            return
+        }
+        if (!UnityAdsManager.canClaimFallbackTime(ctx)) {
+            emitToast("Free time claim is on cooldown. Please try again later.")
+            return
+        }
+        ConnectionTimeManager.addMinutes(ctx, UnityAdsManager.FALLBACK_REWARD_MINUTES)
+        val next = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
+        prefs.update { putLong("remaining_free_ms", next) }
+        UnityAdsManager.recordFallbackTimeClaim(ctx)
+        com.nusantara.injector.util.StatsReporter.trackFreeTimeClaimed(
+            UnityAdsManager.PLACEMENT_REWARDED,
+            UnityAdsManager.FALLBACK_REWARD_MINUTES,
+            "ads_unavailable"
+        )
+        warned5 = false
+        warned2 = false
+        syncPrefsState()
+        addLog(LogLevel.SUCCESS, "Fallback free time claimed: +30 minutes added")
+        emitToast("+30 minutes of free VPN time added!")
+    }
+
+    fun dismissAdsUnavailableDialog() {
+        UnityAdsManager.dismissAdsUnavailableDialog()
+    }
+
+    fun setStatsEnabled(enabled: Boolean) {
+        com.nusantara.injector.util.StatsReporter.setEnabled(getApplication(), enabled)
+        syncPrefsState()
+        emitToast(
+            if (enabled) "Anonymous usage stats turned on"
+            else "Anonymous usage stats turned off and queue cleared"
+        )
+    }
+
+    fun markStatsNoticeShown() {
+        com.nusantara.injector.util.StatsReporter.markNoticeShown(getApplication())
+    }
+
+    fun dismissStatsNotice(turnOff: Boolean) {
+        if (turnOff) {
+            com.nusantara.injector.util.StatsReporter.setEnabled(getApplication(), false)
+            emitToast("Anonymous usage stats turned off")
+        } else {
+            com.nusantara.injector.util.StatsReporter.markNoticeShown(getApplication())
+        }
+        _state.update { it.copy(showStatsNoticeDialog = false) }
+        syncPrefsState()
     }
 
     fun emitToast(message: String) {
@@ -752,7 +813,8 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                 usageDays = days,
                 usageServers = servers,
                 serverPickerUnlocked = prefs.isServerPickerUnlocked(),
-                savedOfflineTweaks = prefs.loadSavedOfflineTweaks()
+                savedOfflineTweaks = prefs.loadSavedOfflineTweaks(),
+                statsEnabled = com.nusantara.injector.util.StatsReporter.isEnabled(ctx)
             )
         }
     }
@@ -1652,24 +1714,40 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
     fun setNightMode(option: NightModeOption) {
         prefs.update { putString("mode_night", option.key) }
         syncPrefsState()
+        com.nusantara.injector.util.StatsReporter.trackThemeChange(
+            option.key,
+            _state.value.settings.accent.name.lowercase()
+        )
     }
 
     fun setAmoled(enabled: Boolean) {
         if (enabled && !requirePremium("AMOLED pure black theme")) return
         prefs.update { putBoolean("theme_amoled", enabled) }
         syncPrefsState()
+        com.nusantara.injector.util.StatsReporter.trackThemeChange(
+            if (enabled) "amoled" else _state.value.settings.nightMode.key,
+            _state.value.settings.accent.name.lowercase()
+        )
     }
 
     fun setAccent(option: AccentOption) {
         if (option != AccentOption.DEFAULT && !requirePremium("Custom accent colors")) return
         prefs.update { putInt("theme_accent_index", option.index) }
         syncPrefsState()
+        com.nusantara.injector.util.StatsReporter.trackThemeChange(
+            _state.value.settings.nightMode.key,
+            option.name.lowercase()
+        )
     }
 
     fun setFont(option: AppFontOption) {
         if (option != AppFontOption.DEFAULT && !requirePremium("Custom app fonts")) return
         prefs.update { putString("app_font", option.key) }
         syncPrefsState()
+        com.nusantara.injector.util.StatsReporter.trackThemeChange(
+            "${_state.value.settings.nightMode.key}:${option.key}",
+            _state.value.settings.accent.name.lowercase()
+        )
     }
 
     fun setNotifSound(key: String) {

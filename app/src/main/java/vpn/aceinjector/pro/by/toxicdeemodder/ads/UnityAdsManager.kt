@@ -7,6 +7,10 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.nusantara.injector.account.AccountManager
+import com.nusantara.injector.util.NetState
+import com.nusantara.injector.util.StatsReporter
+import com.nusantara.injector.v2ray.AceV2RayBridge
+import com.nusantara.mdevz.logger.SkStatus
 import com.startapp.sdk.adsbase.Ad
 import com.startapp.sdk.adsbase.StartAppAd
 import com.startapp.sdk.adsbase.StartAppSDK
@@ -24,7 +28,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import vpn.aceinjector.pro.by.toxicdeemodder.BuildConfig
+import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
 data class AdRuntimeState(
@@ -43,6 +51,7 @@ data class AdRuntimeState(
     val initRetryCount: Int = 0,
     val bannerRefreshTick: Int = 0,
     val activeNetwork: String = "startio",
+    val showAdsUnavailableDialog: Boolean = false,
     val lastMessage: String? = null
 )
 
@@ -106,18 +115,18 @@ private object RealStartIoWithUnityFallbackBackend : AdsSdkBackend {
         runCatching {
             StartAppSDK.setUserConsent(appCtx, "pas", System.currentTimeMillis(), granted)
         }.onFailure {
-            Log.w("AceAds", "Start.io setUserConsent failed: ${it.message}")
+            Log.w("ACE_ADS", "Start.io setUserConsent failed: ${it.message}")
         }
         runCatching {
             val gdpr = MetaData(appCtx)
             gdpr.set("gdpr.consent", granted)
             gdpr.commit()
-        }.onFailure { Log.w("AceAds", "Unity GDPR metadata commit failed: ${it.message}") }
+        }.onFailure { Log.w("ACE_ADS", "Unity GDPR metadata commit failed: ${it.message}") }
         runCatching {
             val privacy = MetaData(appCtx)
             privacy.set("privacy.consent", granted)
             privacy.commit()
-        }.onFailure { Log.w("AceAds", "Unity privacy metadata commit failed: ${it.message}") }
+        }.onFailure { Log.w("ACE_ADS", "Unity privacy metadata commit failed: ${it.message}") }
     }
 
     override fun initStartIo(
@@ -464,7 +473,7 @@ private enum class LoadedSource {
  * - Premium accounts stay 100% ad-free everywhere
  */
 object UnityAdsManager {
-    private const val TAG = "AceAds"
+    private const val TAG = "ACE_ADS"
     const val STARTIO_APP_ID: String = BuildConfig.STARTIO_APP_ID
     const val UNITY_GAME_ID: String = BuildConfig.UNITY_GAME_ID
     const val UNITY_BANNER_PLACEMENT_ID: String = BuildConfig.UNITY_BANNER_ID
@@ -472,9 +481,25 @@ object UnityAdsManager {
     const val UNITY_REWARDED_PLACEMENT_ID: String = BuildConfig.UNITY_REWARDED_ID
     const val UNITY_TEST_MODE: Boolean = BuildConfig.UNITY_TEST_MODE
 
+    const val PLACEMENT_BANNER = "banner_inline"
+    const val PLACEMENT_INTERSTITIAL = "interstitial_main"
+    const val PLACEMENT_REWARDED = "rewarded_main"
+
+    const val MSG_ADS_UNAVAILABLE_TUNNEL =
+        "Ads can't load through the tunnel. Watch an ad before connecting, or claim free time below."
+
+    const val FALLBACK_LAST_CLAIM_KEY = "fallback_last_claim_ms"
+    const val FALLBACK_CLAIMS_TODAY_KEY = "fallback_claims_today"
+    const val FALLBACK_DAY_KEY = "fallback_day"
+    const val FALLBACK_COOLDOWN_MS = 2L * 60L * 60L * 1000L // 2 hours
+    const val FALLBACK_MAX_CLAIMS_PER_DAY = 3
+    const val FALLBACK_REWARD_MINUTES = 30
+    const val REWARDED_NORMAL_SEC = 3600 // 1 hour
+
     internal const val INTERSTITIAL_COOLDOWN_MS = 90_000L
     internal const val INIT_TIMEOUT_MS = 15_000L
     internal const val LOAD_TIMEOUT_MS = 18_000L
+    internal const val REWARDED_LOAD_TIMEOUT_MS = 15_000L
     internal const val SHOW_STUCK_TIMEOUT_MS = 90_000L
     internal const val PENDING_REWARD_TTL_MS = 25_000L
     internal const val MAX_AUTO_RETRIES = 1
@@ -506,28 +531,188 @@ object UnityAdsManager {
     private var loadedInterstitialSource: LoadedSource = LoadedSource.NONE
     private var loadedRewardedSource: LoadedSource = LoadedSource.NONE
     private var unityFallbackInitStarted: Boolean = false
+    private var consecutiveRewardedFailures: Int = 0
+    private var rewardedAttemptSeq: Int = 0
+    private var interstitialAttemptSeq: Int = 0
+    private var precacheListenersRegistered: Boolean = false
     private val postConnectRefreshRef = AtomicReference<Runnable?>(null)
 
     private val _state = MutableStateFlow(AdRuntimeState())
     val state: StateFlow<AdRuntimeState> = _state.asStateFlow()
 
+    /** Classifies an SDK error string as network, no_fill, timeout, or sdk for ACE_ADS & stats. */
+    fun classifyFailureReason(rawMessage: String?): String {
+        val m = rawMessage.orEmpty().lowercase(Locale.US)
+        return when {
+            m.contains("timed out") || m.contains("timeout") || m.contains("too long") -> "timeout"
+            m.contains("network") || m.contains("connection") || m.contains("internet")
+                || m.contains("offline") || m.contains("dns") || m.contains("host")
+                || m.contains("socket") || m.contains("unreachable") || m.contains("io") -> "network"
+            m.contains("no fill") || m.contains("no_fill") || m.contains("no ad")
+                || m.contains("empty") || m.contains("inventory") || m.contains("unavailable") -> "no_fill"
+            else -> "no_fill"
+        }
+    }
+
+    private fun logAdFailure(
+        event: String,
+        network: String,
+        format: String,
+        placement: String,
+        rawMessage: String?,
+        loadMs: Long,
+        attempt: Int
+    ) {
+        val reason = classifyFailureReason(rawMessage)
+        val safeMsg = rawMessage.orEmpty().ifBlank { reason }.take(200)
+        Log.w(
+            TAG,
+            "$event [$network/$format/$placement] reason=$reason loadMs=${loadMs.coerceAtLeast(0L)} attempt=$attempt msg=$safeMsg"
+        )
+        runCatching {
+            StatsReporter.trackAdFailure(event, network, format, placement, reason, safeMsg, loadMs, attempt)
+        }
+    }
+
+    private fun isVpnTunnelActive(): Boolean = runCatching {
+        SkStatus.isTunnelActive() || AceV2RayBridge.isRunning()
+    }.getOrDefault(false)
+
+    private fun registerPrecacheListeners(context: Context) {
+        if (precacheListenersRegistered) return
+        precacheListenersRegistered = true
+        val appCtx = context.applicationContext
+        runCatching {
+            NetState.listen(appCtx) { online ->
+                if (online && !isPremiumUser(appCtx) && !isVpnTunnelActive()) {
+                    mainHandler.post { precacheRewardedIfReady(appCtx) }
+                }
+            }
+        }
+        runCatching {
+            SkStatus.addStateListener { state, _, _, _, _ ->
+                if (SkStatus.SSH_DESCONECTADO == state && !isPremiumUser(appCtx)) {
+                    mainHandler.postDelayed({ precacheRewardedIfReady(appCtx) }, 1_200L)
+                }
+            }
+        }
+    }
+
+    /** Pre-caches one rewarded ad when VPN is OFF and internet is available. */
+    fun precacheRewardedIfReady(context: Context) {
+        val appCtx = context.applicationContext
+        if (isPremiumUser(appCtx)) return
+        lastContextRef = WeakReference(appCtx)
+        if (isVpnTunnelActive()) return
+        val online = runCatching { NetState.isOnline(appCtx) }.getOrDefault(false)
+        if (!online) return
+        val st = _state.value
+        if (!st.initialized) {
+            if (!st.initializing) {
+                val consent = appCtx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean("ad_consent_granted", lastConsentGranted)
+                initialize(appCtx, consentGranted = consent)
+            }
+            return
+        }
+        if (!st.rewardedReady && !st.rewardedLoading && !st.rewardedShowing) {
+            loadRewarded()
+        }
+    }
+
+    // ---- Ads-unavailable fallback free-time claim rate limiter (ace_injector_v15_prefs) ----
+    private fun todayKey(): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(clockMs()))
+
+    private fun v15Prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun fallbackClaimsRemainingToday(context: Context): Int {
+        val p = v15Prefs(context)
+        val savedDay = p.getString(FALLBACK_DAY_KEY, "")
+        val used = if (savedDay == todayKey()) p.getInt(FALLBACK_CLAIMS_TODAY_KEY, 0) else 0
+        return (FALLBACK_MAX_CLAIMS_PER_DAY - used).coerceAtLeast(0)
+    }
+
+    fun fallbackCooldownRemainingMs(context: Context): Long {
+        val p = v15Prefs(context)
+        val last = p.getLong(FALLBACK_LAST_CLAIM_KEY, 0L)
+        if (last <= 0L) return 0L
+        val elapsed = clockMs() - last
+        return (FALLBACK_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+    }
+
+    fun canClaimFallbackTime(context: Context): Boolean =
+        fallbackClaimsRemainingToday(context) > 0 && fallbackCooldownRemainingMs(context) == 0L
+
+    fun recordFallbackTimeClaim(context: Context) {
+        val p = v15Prefs(context)
+        val today = todayKey()
+        val prevDay = p.getString(FALLBACK_DAY_KEY, "")
+        val prevCount = if (prevDay == today) p.getInt(FALLBACK_CLAIMS_TODAY_KEY, 0) else 0
+        p.edit()
+            .putLong(FALLBACK_LAST_CLAIM_KEY, clockMs())
+            .putInt(FALLBACK_CLAIMS_TODAY_KEY, prevCount + 1)
+            .putString(FALLBACK_DAY_KEY, today)
+            .apply()
+        consecutiveRewardedFailures = 0
+        _state.update { it.copy(showAdsUnavailableDialog = false) }
+    }
+
+    fun dismissAdsUnavailableDialog() {
+        _state.update { it.copy(showAdsUnavailableDialog = false) }
+    }
+
+    private fun recordRewardedFailure(
+        network: String,
+        rawMessage: String?,
+        loadMs: Long,
+        attempt: Int,
+        timedOut: Boolean,
+        isShowFailure: Boolean
+    ) {
+        consecutiveRewardedFailures++
+        val eventName = if (isShowFailure) "ad_show_fail" else "ad_load_fail"
+        logAdFailure(eventName, network, "rewarded", PLACEMENT_REWARDED, rawMessage, loadMs, attempt)
+        val shouldOfferFallback = timedOut || consecutiveRewardedFailures >= 2
+        if (shouldOfferFallback && (pendingRewarded != null || isShowFailure)) {
+            _state.update { it.copy(showAdsUnavailableDialog = true) }
+        }
+    }
+
     private val initTimeoutRunnable = Runnable {
         if (_state.value.initializing && !_state.value.startIoInitialized) {
-            Log.w(TAG, "Start.io init timed out after ${INIT_TIMEOUT_MS}ms")
+            Log.w(TAG, "Start.io init timed out after ${INIT_TIMEOUT_MS}ms (reason=timeout)")
             handleStartIoInitFailure("Start.io initialization timed out") {}
         }
     }
 
     private val rewardedTimeoutRunnable = Runnable {
         if (_state.value.rewardedLoading && !_state.value.rewardedReady) {
-            Log.w(TAG, "Rewarded ad load timed out after ${LOAD_TIMEOUT_MS}ms")
-            handleRewardedLoadFailure("Video ad took too long to load", fromFallback = false) {}
+            val elapsed = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L)
+            Log.w(TAG, "Rewarded ad load timed out after ${REWARDED_LOAD_TIMEOUT_MS}ms (reason=timeout)")
+            handleRewardedLoadFailure(
+                "Video ad load timed out",
+                fromFallback = true,
+                timedOut = true,
+                elapsedMs = elapsed,
+                failedNetwork = if (_state.value.startIoInitialized) "startio" else "unity",
+                onEvent = {}
+            )
         }
     }
 
     private val interstitialTimeoutRunnable = Runnable {
         if (_state.value.interstitialLoading && !_state.value.interstitialReady) {
-            Log.w(TAG, "Interstitial ad load timed out after ${LOAD_TIMEOUT_MS}ms")
+            val elapsed = (clockMs() - interstitialLoadStartedMs).coerceAtLeast(0L)
+            logAdFailure(
+                "ad_load_fail",
+                if (_state.value.startIoInitialized) "startio" else "unity",
+                "interstitial",
+                PLACEMENT_INTERSTITIAL,
+                "Interstitial ad load timed out",
+                elapsed,
+                interstitialAttemptSeq.coerceAtLeast(1)
+            )
             handleInterstitialLoadFailure(fromFallback = false)
         }
     }
@@ -586,8 +771,9 @@ object UnityAdsManager {
     fun initStartIoAtStartup(context: Context) {
         val appCtx = context.applicationContext
         if (isPremiumUser(appCtx)) return
+        registerPrecacheListeners(appCtx)
         val consentGranted = runCatching {
-            appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+            appCtx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean("ad_consent_granted", false)
         }.getOrDefault(false)
         initialize(appCtx, consentGranted = consentGranted)
@@ -666,10 +852,14 @@ object UnityAdsManager {
                             }
                             onEvent("Ads ready")
                             val latest = _state.value
-                            if (pendingRewarded != null && !latest.rewardedReady && !latest.rewardedLoading) {
+                            if ((pendingRewarded != null || !initialRewardedPreloaded)
+                                && !latest.rewardedReady && !latest.rewardedLoading
+                                && !isVpnTunnelActive()
+                            ) {
                                 initialRewardedPreloaded = true
                                 loadRewarded(onEvent = onEvent)
-                            } else if (!initialInterstitialPreloaded) {
+                            }
+                            if (!initialInterstitialPreloaded) {
                                 if (isAppInForeground) {
                                     initialInterstitialPreloaded = true
                                     mainHandler.postDelayed({ loadInterstitial() }, 1_500L)
@@ -747,6 +937,8 @@ object UnityAdsManager {
                             onEvent("Fallback ads ready")
                             if (pendingRewarded != null && !_state.value.rewardedReady) {
                                 loadUnityFallbackRewarded(onEvent)
+                            } else if (!isVpnTunnelActive() && !_state.value.rewardedReady && !_state.value.rewardedLoading) {
+                                precacheRewardedIfReady(appCtx)
                             }
                         }
                     }
@@ -755,10 +947,11 @@ object UnityAdsManager {
                         if (token != unityInitAttemptToken) return
                         mainHandler.post {
                             unityFallbackInitStarted = false
-                            Log.w(TAG, "Unity Ads fallback init failed: $errorMessage")
+                            Log.w(TAG, "Unity Ads fallback init failed (${classifyFailureReason(errorMessage)}): $errorMessage")
                             pendingRewarded?.let { req ->
                                 pendingRewarded = null
-                                req.onMessage("No video ad available right now. Please try again shortly.")
+                                req.onMessage(MSG_ADS_UNAVAILABLE_TUNNEL)
+                                _state.update { it.copy(showAdsUnavailableDialog = true) }
                             }
                         }
                     }
@@ -802,6 +995,9 @@ object UnityAdsManager {
                 _state.update { it.copy(interstitialRetryCount = 0) }
                 loadInterstitial(force = true)
             }
+            if (!isVpnTunnelActive() && !st.rewardedReady && !st.rewardedLoading && !st.rewardedShowing) {
+                precacheRewardedIfReady(appCtx)
+            }
             if (isPostConnect) {
                 _state.update { it.copy(bannerRefreshTick = it.bannerRefreshTick + 1) }
             }
@@ -822,7 +1018,7 @@ object UnityAdsManager {
         if (isPremiumUser(appCtx)) return
 
         val consentGranted = runCatching {
-            appCtx.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+            appCtx.getSharedPreferences(AcePreferences.PREFS_NAME, Context.MODE_PRIVATE)
                 .getBoolean("ad_consent_granted", false)
         }.getOrDefault(lastConsentGranted)
 
@@ -855,6 +1051,7 @@ object UnityAdsManager {
         mainHandler.removeCallbacks(interstitialTimeoutRunnable)
         mainHandler.removeCallbacks(interstitialRetryRunnable)
         val token = ++interstitialAttemptToken
+        val attemptNum = if (isRetry) interstitialAttemptSeq.coerceAtLeast(1) else ++interstitialAttemptSeq
         interstitialLoadStartedMs = now
         needsInterstitialReload = false
         initialInterstitialPreloaded = true
@@ -889,8 +1086,14 @@ object UnityAdsManager {
                             if (token != interstitialAttemptToken) return
                             mainHandler.post {
                                 if (token != interstitialAttemptToken) return@post
-                                Log.w(TAG, "Start.io interstitial no fill: $errorMessage — trying Unity fallback")
-                                tryUnityFallbackInterstitial(ctx, token)
+                                val elapsed = (clockMs() - interstitialLoadStartedMs).coerceAtLeast(0L)
+                                if (!isRetry) {
+                                    logAdFailure("ad_load_fail", "startio", "interstitial", PLACEMENT_INTERSTITIAL, errorMessage, elapsed, attemptNum)
+                                }
+                                runCatching {
+                                    StatsReporter.trackAdEvent("ad_fallback_used", "unity", "interstitial", PLACEMENT_INTERSTITIAL, null)
+                                }
+                                tryUnityFallbackInterstitial(ctx, token, isRetry, attemptNum)
                             }
                         }
 
@@ -902,15 +1105,20 @@ object UnityAdsManager {
                 )
             }.onFailure {
                 if (token == interstitialAttemptToken) {
-                    tryUnityFallbackInterstitial(ctx, token)
+                    tryUnityFallbackInterstitial(ctx, token, isRetry, attemptNum)
                 }
             }
         } else {
-            tryUnityFallbackInterstitial(ctx, token)
+            tryUnityFallbackInterstitial(ctx, token, isRetry, attemptNum)
         }
     }
 
-    private fun tryUnityFallbackInterstitial(context: Context, token: Int) {
+    private fun tryUnityFallbackInterstitial(
+        context: Context,
+        token: Int,
+        isRetry: Boolean = false,
+        attemptNum: Int = interstitialAttemptSeq.coerceAtLeast(1)
+    ) {
         if (!_state.value.unityFallbackInitialized && !backend.isUnityFallbackInitialized()) {
             ensureUnityFallbackInitialized(context)
             handleInterstitialLoadFailure(fromFallback = true)
@@ -942,7 +1150,10 @@ object UnityAdsManager {
                         if (token != interstitialAttemptToken) return
                         mainHandler.post {
                             if (token != interstitialAttemptToken) return@post
-                            Log.w(TAG, "Unity fallback interstitial failed: $errorMessage")
+                            val elapsed = (clockMs() - interstitialLoadStartedMs).coerceAtLeast(0L)
+                            if (!isRetry) {
+                                logAdFailure("ad_load_fail", "unity", "interstitial", PLACEMENT_INTERSTITIAL, errorMessage, elapsed, attemptNum)
+                            }
                             handleInterstitialLoadFailure(fromFallback = true)
                         }
                     }
@@ -1029,22 +1240,41 @@ object UnityAdsManager {
         interstitialShowStartedMs = now
         _state.update { it.copy(interstitialShowing = true, interstitialReady = false) }
 
+        val showingNetwork = if (startIoReady) "startio" else "unity"
         val callback = object : NetworkAdCallback {
             override fun onAdLoaded() = Unit
             override fun onAdLoadFailed(errorMessage: String) = Unit
 
             override fun onAdDisplayed() {
-                mainHandler.post { _state.update { it.copy(interstitialShowing = true) } }
+                mainHandler.post {
+                    _state.update { it.copy(interstitialShowing = true) }
+                    runCatching {
+                        StatsReporter.trackAdEvent("ad_view", showingNetwork, "interstitial", PLACEMENT_INTERSTITIAL, null)
+                    }
+                }
             }
 
             override fun onAdDisplayFailed(errorMessage: String) {
-                mainHandler.post { handleInterstitialFinished(onDone) }
+                mainHandler.post {
+                    val elapsed = (clockMs() - interstitialShowStartedMs).coerceAtLeast(0L)
+                    logAdFailure("ad_show_fail", showingNetwork, "interstitial", PLACEMENT_INTERSTITIAL, errorMessage, elapsed, interstitialAttemptSeq.coerceAtLeast(1))
+                    handleInterstitialFinished(onDone)
+                }
             }
 
-            override fun onAdClicked() = Unit
+            override fun onAdClicked() {
+                runCatching {
+                    StatsReporter.trackAdEvent("ad_click", showingNetwork, "interstitial", PLACEMENT_INTERSTITIAL, null)
+                }
+            }
 
             override fun onAdClosed() {
-                mainHandler.post { handleInterstitialFinished(onDone) }
+                mainHandler.post {
+                    runCatching {
+                        StatsReporter.trackAdEvent("ad_close", showingNetwork, "interstitial", PLACEMENT_INTERSTITIAL, null)
+                    }
+                    handleInterstitialFinished(onDone)
+                }
             }
         }
 
@@ -1056,7 +1286,9 @@ object UnityAdsManager {
                 _state.update { it.copy(activeNetwork = "unity_fallback") }
                 backend.showUnityInterstitial(activity, UNITY_INTERSTITIAL_PLACEMENT_ID, callback)
             }
-        }.onFailure {
+        }.onFailure { err ->
+            val elapsed = (clockMs() - interstitialShowStartedMs).coerceAtLeast(0L)
+            logAdFailure("ad_show_fail", showingNetwork, "interstitial", PLACEMENT_INTERSTITIAL, err.message, elapsed, interstitialAttemptSeq.coerceAtLeast(1))
             handleInterstitialFinished(onDone)
         }
     }
@@ -1070,7 +1302,7 @@ object UnityAdsManager {
         if (isPremiumUser(ctx)) return
         val st = _state.value
         val now = clockMs()
-        val stuck = st.rewardedLoading && (now - rewardedLoadStartedMs >= LOAD_TIMEOUT_MS)
+        val stuck = st.rewardedLoading && (now - rewardedLoadStartedMs >= REWARDED_LOAD_TIMEOUT_MS)
         if (st.rewardedLoading && !force && !stuck) return
 
         if (!isRetry) {
@@ -1079,11 +1311,12 @@ object UnityAdsManager {
         mainHandler.removeCallbacks(rewardedTimeoutRunnable)
         mainHandler.removeCallbacks(rewardedRetryRunnable)
         val token = ++rewardedAttemptToken
+        val attemptNum = if (isRetry) rewardedAttemptSeq.coerceAtLeast(1) else ++rewardedAttemptSeq
         rewardedLoadStartedMs = now
         initialRewardedPreloaded = true
         loadedRewardedSource = LoadedSource.NONE
         _state.update { it.copy(rewardedLoading = true, rewardedReady = false) }
-        mainHandler.postDelayed(rewardedTimeoutRunnable, LOAD_TIMEOUT_MS)
+        mainHandler.postDelayed(rewardedTimeoutRunnable, REWARDED_LOAD_TIMEOUT_MS)
 
         if (st.startIoInitialized) {
             runCatching {
@@ -1096,6 +1329,7 @@ object UnityAdsManager {
                                 if (token != rewardedAttemptToken) return@post
                                 mainHandler.removeCallbacks(rewardedTimeoutRunnable)
                                 mainHandler.removeCallbacks(rewardedRetryRunnable)
+                                consecutiveRewardedFailures = 0
                                 loadedRewardedSource = LoadedSource.STARTIO
                                 _state.update {
                                     it.copy(
@@ -1114,8 +1348,14 @@ object UnityAdsManager {
                             if (token != rewardedAttemptToken) return
                             mainHandler.post {
                                 if (token != rewardedAttemptToken) return@post
-                                Log.w(TAG, "Start.io rewarded no fill: $errorMessage — trying Unity fallback")
-                                loadUnityFallbackRewarded(onEvent, existingToken = token)
+                                val elapsed = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L)
+                                if (!isRetry) {
+                                    logAdFailure("ad_load_fail", "startio", "rewarded", PLACEMENT_REWARDED, errorMessage, elapsed, attemptNum)
+                                }
+                                runCatching {
+                                    StatsReporter.trackAdEvent("ad_fallback_used", "unity", "rewarded", PLACEMENT_REWARDED, null)
+                                }
+                                loadUnityFallbackRewarded(onEvent, existingToken = token, isRetry = isRetry, attemptNum = attemptNum)
                             }
                         }
 
@@ -1125,25 +1365,41 @@ object UnityAdsManager {
                         override fun onAdClosed() = Unit
                     }
                 )
-            }.onFailure {
+            }.onFailure { err ->
                 if (token == rewardedAttemptToken) {
-                    loadUnityFallbackRewarded(onEvent, existingToken = token)
+                    val elapsed = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L)
+                    if (!isRetry) {
+                        logAdFailure("ad_load_fail", "startio", "rewarded", PLACEMENT_REWARDED, err.message, elapsed, attemptNum)
+                    }
+                    loadUnityFallbackRewarded(onEvent, existingToken = token, isRetry = isRetry, attemptNum = attemptNum)
                 }
             }
         } else {
-            loadUnityFallbackRewarded(onEvent, existingToken = token)
+            loadUnityFallbackRewarded(onEvent, existingToken = token, isRetry = isRetry, attemptNum = attemptNum)
         }
     }
 
     private fun loadUnityFallbackRewarded(
         onEvent: (String) -> Unit = {},
-        existingToken: Int? = null
+        existingToken: Int? = null,
+        isRetry: Boolean = false,
+        attemptNum: Int = rewardedAttemptSeq.coerceAtLeast(1)
     ) {
         val ctx = lastContextRef?.get() ?: return
         val token = existingToken ?: ++rewardedAttemptToken
         if (!_state.value.unityFallbackInitialized && !backend.isUnityFallbackInitialized()) {
             ensureUnityFallbackInitialized(ctx, onEvent)
-            handleRewardedLoadFailure("Start.io unavailable; preparing fallback ad", fromFallback = true, onEvent = onEvent)
+            val elapsed = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L)
+            handleRewardedLoadFailure(
+                "Start.io unavailable; fallback initializing",
+                fromFallback = true,
+                timedOut = false,
+                elapsedMs = elapsed,
+                failedNetwork = "unity",
+                skipStatLog = isRetry,
+                attemptNum = attemptNum,
+                onEvent = onEvent
+            )
             return
         }
         runCatching {
@@ -1156,6 +1412,7 @@ object UnityAdsManager {
                             if (token != rewardedAttemptToken) return@post
                             mainHandler.removeCallbacks(rewardedTimeoutRunnable)
                             mainHandler.removeCallbacks(rewardedRetryRunnable)
+                            consecutiveRewardedFailures = 0
                             loadedRewardedSource = LoadedSource.UNITY_FALLBACK
                             _state.update {
                                 it.copy(
@@ -1174,8 +1431,17 @@ object UnityAdsManager {
                         if (token != rewardedAttemptToken) return
                         mainHandler.post {
                             if (token != rewardedAttemptToken) return@post
-                            Log.w(TAG, "Unity fallback rewarded failed: $errorMessage")
-                            handleRewardedLoadFailure(errorMessage, fromFallback = true, onEvent = onEvent)
+                            val elapsed = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L)
+                            handleRewardedLoadFailure(
+                                errorMessage,
+                                fromFallback = true,
+                                timedOut = false,
+                                elapsedMs = elapsed,
+                                failedNetwork = "unity",
+                                skipStatLog = isRetry,
+                                attemptNum = attemptNum,
+                                onEvent = onEvent
+                            )
                         }
                     }
 
@@ -1187,7 +1453,17 @@ object UnityAdsManager {
             )
         }.onFailure { err ->
             if (token == rewardedAttemptToken) {
-                handleRewardedLoadFailure(err.message ?: "Video ad unavailable", fromFallback = true, onEvent = onEvent)
+                val elapsed = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L)
+                handleRewardedLoadFailure(
+                    err.message ?: "Video ad unavailable",
+                    fromFallback = true,
+                    timedOut = false,
+                    elapsedMs = elapsed,
+                    failedNetwork = "unity",
+                    skipStatLog = isRetry,
+                    attemptNum = attemptNum,
+                    onEvent = onEvent
+                )
             }
         }
     }
@@ -1195,6 +1471,11 @@ object UnityAdsManager {
     private fun handleRewardedLoadFailure(
         detail: String,
         fromFallback: Boolean,
+        timedOut: Boolean = false,
+        elapsedMs: Long = (clockMs() - rewardedLoadStartedMs).coerceAtLeast(0L),
+        failedNetwork: String = "unity",
+        skipStatLog: Boolean = false,
+        attemptNum: Int = rewardedAttemptSeq.coerceAtLeast(1),
         onEvent: (String) -> Unit
     ) {
         mainHandler.removeCallbacks(rewardedTimeoutRunnable)
@@ -1208,15 +1489,30 @@ object UnityAdsManager {
                 lastMessage = detail
             )
         }
+        if (!skipStatLog) {
+            recordRewardedFailure(
+                network = failedNetwork,
+                rawMessage = detail,
+                loadMs = elapsedMs,
+                attempt = attemptNum,
+                timedOut = timedOut,
+                isShowFailure = false
+            )
+        } else {
+            consecutiveRewardedFailures++
+            if ((timedOut || consecutiveRewardedFailures >= 2) && pendingRewarded != null) {
+                _state.update { it.copy(showAdsUnavailableDialog = true) }
+            }
+        }
         pendingRewarded?.let { req ->
             pendingRewarded = null
-            req.onMessage("No video ad available right now. Please try again shortly.")
+            req.onMessage(MSG_ADS_UNAVAILABLE_TUNNEL)
         }
         if (nextRetry <= MAX_AUTO_RETRIES && (isAppInForeground || !fromFallback)) {
             mainHandler.removeCallbacks(rewardedRetryRunnable)
             mainHandler.postDelayed(rewardedRetryRunnable, RETRY_DELAY_MS)
         } else {
-            onEvent("Video ad unavailable right now")
+            onEvent(MSG_ADS_UNAVAILABLE_TUNNEL)
         }
     }
 
@@ -1269,6 +1565,11 @@ object UnityAdsManager {
         if (!startIoReady && !unityReady) {
             _state.update { it.copy(rewardedReady = false) }
             loadedRewardedSource = LoadedSource.NONE
+            if (consecutiveRewardedFailures >= 2) {
+                _state.update { it.copy(showAdsUnavailableDialog = true) }
+                onMessage(MSG_ADS_UNAVAILABLE_TUNNEL)
+                return
+            }
             pendingRewarded = PendingRewardedRequest(
                 activityRef = WeakReference(activity),
                 onRewardEarned = onRewardEarned,
@@ -1276,7 +1577,7 @@ object UnityAdsManager {
                 onMessage = onMessage,
                 requestedAtMs = now
             )
-            val stuck = st.rewardedLoading && (now - rewardedLoadStartedMs >= LOAD_TIMEOUT_MS)
+            val stuck = st.rewardedLoading && (now - rewardedLoadStartedMs >= REWARDED_LOAD_TIMEOUT_MS)
             if (!st.rewardedLoading || stuck) {
                 onMessage("Loading video ad… it will open as soon as it's ready.")
                 loadRewarded(force = stuck)
@@ -1289,6 +1590,7 @@ object UnityAdsManager {
         pendingRewarded = null
         rewardedShowStartedMs = now
         rewardEarnedForCurrentShow = false
+        val showingNetwork = if (startIoReady) "startio" else "unity"
         _state.update { it.copy(rewardedShowing = true, rewardedReady = false) }
 
         val callback = object : NetworkAdCallback {
@@ -1296,7 +1598,13 @@ object UnityAdsManager {
             override fun onAdLoadFailed(errorMessage: String) = Unit
 
             override fun onAdDisplayed() {
-                mainHandler.post { _state.update { it.copy(rewardedShowing = true) } }
+                mainHandler.post {
+                    consecutiveRewardedFailures = 0
+                    _state.update { it.copy(rewardedShowing = true) }
+                    runCatching {
+                        StatsReporter.trackAdEvent("ad_view", showingNetwork, "rewarded", PLACEMENT_REWARDED, null)
+                    }
+                }
             }
 
             override fun onAdDisplayFailed(errorMessage: String) {
@@ -1304,16 +1612,38 @@ object UnityAdsManager {
                     loadedRewardedSource = LoadedSource.NONE
                     backend.clearStartIoRewarded()
                     _state.update { it.copy(rewardedShowing = false) }
-                    onMessage("Could not play ad right now. Please try again shortly.")
+                    val elapsed = (clockMs() - rewardedShowStartedMs).coerceAtLeast(0L)
+                    recordRewardedFailure(
+                        network = showingNetwork,
+                        rawMessage = errorMessage,
+                        loadMs = elapsed,
+                        attempt = rewardedAttemptSeq.coerceAtLeast(1),
+                        timedOut = false,
+                        isShowFailure = true
+                    )
+                    onMessage(MSG_ADS_UNAVAILABLE_TUNNEL)
                 }
             }
 
-            override fun onAdClicked() = Unit
+            override fun onAdClicked() {
+                runCatching {
+                    StatsReporter.trackAdEvent("ad_click", showingNetwork, "rewarded", PLACEMENT_REWARDED, null)
+                }
+            }
 
             override fun onAdRewarded() {
                 mainHandler.post {
                     if (!rewardEarnedForCurrentShow) {
                         rewardEarnedForCurrentShow = true
+                        runCatching {
+                            StatsReporter.trackAdEvent(
+                                "reward_earned",
+                                showingNetwork,
+                                "rewarded",
+                                PLACEMENT_REWARDED,
+                                REWARDED_NORMAL_SEC
+                            )
+                        }
                         onRewardEarned()
                     }
                 }
@@ -1324,9 +1654,15 @@ object UnityAdsManager {
                     loadedRewardedSource = LoadedSource.NONE
                     backend.clearStartIoRewarded()
                     _state.update { it.copy(rewardedShowing = false) }
+                    runCatching {
+                        StatsReporter.trackAdEvent("ad_close", showingNetwork, "rewarded", PLACEMENT_REWARDED, null)
+                    }
                     onAdClosed()
                     if (!rewardEarnedForCurrentShow) {
                         onMessage("Video skipped — no bonus time added.")
+                    }
+                    if (!isVpnTunnelActive()) {
+                        precacheRewardedIfReady(activity.applicationContext)
                     }
                 }
             }
@@ -1340,11 +1676,20 @@ object UnityAdsManager {
                 _state.update { it.copy(activeNetwork = "unity_fallback") }
                 backend.showUnityRewarded(activity, UNITY_REWARDED_PLACEMENT_ID, callback)
             }
-        }.onFailure {
+        }.onFailure { err ->
             loadedRewardedSource = LoadedSource.NONE
             backend.clearStartIoRewarded()
             _state.update { it.copy(rewardedShowing = false) }
-            onMessage("Could not play ad right now. Please try again shortly.")
+            val elapsed = (clockMs() - rewardedShowStartedMs).coerceAtLeast(0L)
+            recordRewardedFailure(
+                network = showingNetwork,
+                rawMessage = err.message,
+                loadMs = elapsed,
+                attempt = rewardedAttemptSeq.coerceAtLeast(1),
+                timedOut = false,
+                isShowFailure = true
+            )
+            onMessage(MSG_ADS_UNAVAILABLE_TUNNEL)
         }
     }
 
@@ -1371,6 +1716,9 @@ object UnityAdsManager {
         loadedInterstitialSource = LoadedSource.NONE
         loadedRewardedSource = LoadedSource.NONE
         unityFallbackInitStarted = false
+        consecutiveRewardedFailures = 0
+        rewardedAttemptSeq = 0
+        interstitialAttemptSeq = 0
         backend.reset()
         backend = testBackend ?: RealStartIoWithUnityFallbackBackend
         clockMs = { System.currentTimeMillis() }

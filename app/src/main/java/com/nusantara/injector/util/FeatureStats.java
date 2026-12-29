@@ -9,8 +9,9 @@ import java.util.Set;
 
 /**
  * Usage counts for the newer features (community, invite codes, devices,
- * sync...). Everything goes through {@link StatsReporter}, so nothing is sent
- * unless the user allowed anonymous stats. Never throws and never blocks.
+ * sync...). Everything goes through {@link StatsReporter}, which is ON by
+ * default and respects the user's Settings toggle to opt out. Never throws
+ * and never blocks.
  */
 public final class FeatureStats {
 

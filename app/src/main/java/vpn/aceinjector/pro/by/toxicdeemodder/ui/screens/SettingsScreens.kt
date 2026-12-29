@@ -577,6 +577,15 @@ fun SettingsScreen(
                     SettingsSwitchRow("Smart data saving", "Throttle background polling on metered data", s.smartDataSaving) {
                         viewModel.updateBoolPref("smart_data_saving", it)
                     }
+                    SettingsSwitchRow(
+                        title = "Anonymous usage stats",
+                        subtitle = "Share anonymous diagnostics to improve connections; turning off clears queued events",
+                        checked = state.statsEnabled,
+                        showProBadge = false,
+                        tag = "settings_anonymous_stats_switch"
+                    ) {
+                        viewModel.setStatsEnabled(it)
+                    }
                     Spacer(Modifier.height(6.dp))
                     SettingsNavRow(
                         icon = Icons.Filled.Info,

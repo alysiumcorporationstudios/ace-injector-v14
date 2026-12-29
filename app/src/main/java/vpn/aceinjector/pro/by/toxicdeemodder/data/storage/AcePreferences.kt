@@ -93,8 +93,8 @@ data class AppSettingsSnapshot(
     val newDeviceAlertEnabled: Boolean = true
 ) {
     companion object {
-        const val FREE_LIMIT_MS = 10L * 60L * 1000L
-        const val REWARD_MS = 30L * 60L * 1000L
+        const val FREE_LIMIT_MS = 30L * 60L * 1000L
+        const val REWARD_MS = 60L * 60L * 1000L
         const val AD_COOLDOWN_MS = 30L * 1000L
         const val HOUR_MS = 60L * 60L * 1000L
     }
@@ -102,8 +102,52 @@ data class AppSettingsSnapshot(
 
 class AcePreferences(context: Context) {
     private val appContext = context.applicationContext
-    private val prefs: SharedPreferences =
-        appContext.getSharedPreferences("ace_injector_v14_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences = run {
+        migrateFromV14IfNeeded(appContext)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    companion object {
+        const val PREFS_NAME = "ace_injector_v15_prefs"
+        private const val LEGACY_PREFS_NAME = "ace_injector_v14_prefs"
+        private const val KEY_MIGRATED_FROM_V14 = "migrated_from_v14"
+        private val MIGRATION_LOCK = Any()
+
+        /**
+         * One-time copy from ace_injector_v14_prefs -> ace_injector_v15_prefs.
+         * Runs only when the v15 store is empty and the v14 XML file exists,
+         * preserving every supported SharedPreferences type.
+         */
+        @JvmStatic
+        fun migrateFromV14IfNeeded(context: Context) {
+            synchronized(MIGRATION_LOCK) {
+                val appCtx = context.applicationContext
+                val v15 = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (v15.all.isNotEmpty()) return
+                val legacyFile = File(appCtx.applicationInfo.dataDir, "shared_prefs/$LEGACY_PREFS_NAME.xml")
+                if (!legacyFile.exists()) return
+                val v14 = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+                val all = v14.all
+                val editor = v15.edit()
+                for ((key, value) in all) {
+                    when (value) {
+                        is Boolean -> editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Float -> editor.putFloat(key, value)
+                        is String -> editor.putString(key, value)
+                        is Set<*> -> {
+                            @Suppress("UNCHECKED_CAST")
+                            val stringSet = value.filterIsInstance<String>().toSet()
+                            editor.putStringSet(key, stringSet)
+                        }
+                    }
+                }
+                editor.putBoolean(KEY_MIGRATED_FROM_V14, true)
+                editor.commit()
+            }
+        }
+    }
 
     fun loadSettings(): AppSettingsSnapshot = AppSettingsSnapshot(
         onboarded = prefs.getBoolean("onboarded", false),
@@ -180,12 +224,12 @@ class AcePreferences(context: Context) {
     )
 
     fun migrateFreeLimitIfNeeded() {
-        if (!prefs.getBoolean("free_limit_10m_migrated", false)) {
+        if (!prefs.getBoolean("free_limit_30m_migrated", false)) {
             val current = prefs.getLong("remaining_free_ms", AppSettingsSnapshot.FREE_LIMIT_MS)
-            val clamped = current.coerceAtMost(AppSettingsSnapshot.FREE_LIMIT_MS)
+            val bumped = current.coerceAtLeast(AppSettingsSnapshot.FREE_LIMIT_MS)
             update {
-                putLong("remaining_free_ms", clamped)
-                putBoolean("free_limit_10m_migrated", true)
+                putLong("remaining_free_ms", bumped)
+                putBoolean("free_limit_30m_migrated", true)
             }
         }
     }
@@ -301,7 +345,7 @@ class AcePreferences(context: Context) {
             .putStringSet("known_device_ids", knownDevs)
             .putBoolean("known_devices_seeded", devSeeded)
             .putBoolean("new_device_alert_enabled", true)
-            .putBoolean("free_limit_10m_migrated", true)
+            .putBoolean("free_limit_30m_migrated", true)
             .putBoolean("v15_dns_udp_default_migrated", true)
             .apply()
     }

@@ -75,6 +75,7 @@ import androidx.navigation.navArgument
 import vpn.aceinjector.pro.by.toxicdeemodder.data.storage.AcePreferences
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.AceViewModel
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AdPrivacyConsentDialog
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AdsUnavailableFallbackDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.AnnouncementDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ConfigMessageDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.DeviceRemovedDialog
@@ -82,6 +83,7 @@ import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.ImportPasswordDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.LocalWalkthroughController
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.NewDeviceAlertDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.SshCredentialsRequiredDialog
+import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.StatsNoticeDialog
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.WalkthroughOverlay
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.buildAceWalkthroughSteps
 import vpn.aceinjector.pro.by.toxicdeemodder.ui.components.rememberWalkthroughController
@@ -160,7 +162,7 @@ class MainActivity : ComponentActivity() {
             prefs.incrementAppOpenCount()
         } else {
             // Avoid double-incrementing on configuration changes while still knowing current cycle.
-            getSharedPreferences("ace_injector_v14_prefs", MODE_PRIVATE).getInt("app_open_count", 1)
+            getSharedPreferences(AcePreferences.PREFS_NAME, MODE_PRIVATE).getInt("app_open_count", 1)
         }
         com.nusantara.injector.account.PremiumPaywall.setHandler { _, feature, _ ->
             viewModel.emitToast("$feature requires ACE Premium")
@@ -256,16 +258,19 @@ class MainActivity : ComponentActivity() {
                     val mustUpdate = versionInfo?.updateBlocked == true
                     val showOptionalUpdate = versionInfo?.updateAvailable == true && !mustUpdate && !state.updateDismissedOptional
 
+                    val showAdsUnavailable = state.adState.showAdsUnavailableDialog && !state.account.isPremium
                     val blockingDialogVisible = mustUpdate ||
                         showOptionalUpdate ||
                         showAdConsent ||
+                        showAdsUnavailable ||
                         state.showDeviceRemovedDialog ||
                         state.pendingNewDeviceAlert != null ||
                         state.activeAnnouncement != null ||
                         state.showSshRequiredDialog ||
                         state.pendingImportRaw != null ||
                         state.pendingConfigMessage != null ||
-                        welcomePending
+                        welcomePending ||
+                        state.showStatsNoticeDialog
 
                     val canAutoStartWalkthrough = !showSplash &&
                         !blockingDialogVisible &&
@@ -299,6 +304,14 @@ class MainActivity : ComponentActivity() {
                             AdPrivacyConsentDialog(
                                 onAcceptPersonalized = { viewModel.saveAdConsent(granted = true) },
                                 onUseContextual = { viewModel.saveAdConsent(granted = false) }
+                            )
+                        } else if (showAdsUnavailable) {
+                            AdsUnavailableFallbackDialog(
+                                canClaim = vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager.canClaimFallbackTime(this@MainActivity),
+                                claimsRemainingToday = vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager.fallbackClaimsRemainingToday(this@MainActivity),
+                                cooldownRemainingMs = vpn.aceinjector.pro.by.toxicdeemodder.ads.UnityAdsManager.fallbackCooldownRemainingMs(this@MainActivity),
+                                onClaimFreeTime = { viewModel.claimFallbackFreeTime() },
+                                onDismiss = { viewModel.dismissAdsUnavailableDialog() }
                             )
                         } else if (state.showSshRequiredDialog) {
                             SshCredentialsRequiredDialog(
@@ -352,6 +365,14 @@ class MainActivity : ComponentActivity() {
                                     prefs.markWelcomePopupSeen()
                                     welcomePending = false
                                 }
+                            )
+                        } else if (state.showStatsNoticeDialog) {
+                            LaunchedEffect(Unit) {
+                                viewModel.markStatsNoticeShown()
+                            }
+                            StatsNoticeDialog(
+                                onGotIt = { viewModel.dismissStatsNotice(turnOff = false) },
+                                onTurnOff = { viewModel.dismissStatsNotice(turnOff = true) }
                             )
                         } else if (state.settings.walkthroughSeen && telegramPending) {
                             TelegramCommunityDialog(

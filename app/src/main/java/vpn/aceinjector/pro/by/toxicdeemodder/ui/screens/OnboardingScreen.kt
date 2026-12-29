@@ -1,9 +1,14 @@
 package vpn.aceinjector.pro.by.toxicdeemodder.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,8 +43,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,11 +74,29 @@ fun OnboardingScreen(
     onContinueGuest: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var step by remember { mutableIntStateOf(1) }
     val securityItems = remember(step) { if (step == 3) SecurityChecker.runChecks(context) else emptyList() }
+    val checkNotifPermission = {
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+    var notifGranted by remember { mutableStateOf(checkNotifPermission()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifGranted = checkNotifPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { granted ->
+        notifGranted = granted || checkNotifPermission()
+    }
 
     Column(
         modifier = Modifier
@@ -174,9 +199,12 @@ fun OnboardingScreen(
                             icon = Icons.Filled.Notifications,
                             title = "Notifications",
                             body = "Allow notifications so connection status, timer warnings, and server alerts reach you.",
-                            actionLabel = if (Build.VERSION.SDK_INT >= 33) "Allow" else null,
+                            actionLabel = if (Build.VERSION.SDK_INT >= 33) {
+                                if (notifGranted) "Allowed" else "Allow"
+                            } else null,
+                            actionEnabled = !notifGranted,
                             onAction = {
-                                if (Build.VERSION.SDK_INT >= 33) {
+                                if (Build.VERSION.SDK_INT >= 33 && !notifGranted) {
                                     notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             }
@@ -189,7 +217,7 @@ fun OnboardingScreen(
                         PillarCard(
                             icon = Icons.Filled.Analytics,
                             title = "Anonymous stats",
-                            body = "Usage analytics remain optional and stay off unless you enable them in Settings."
+                            body = "Anonymous usage stats are on by default. You can turn them off anytime in Settings."
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
@@ -287,6 +315,7 @@ private fun PillarCard(
     title: String,
     body: String,
     actionLabel: String? = null,
+    actionEnabled: Boolean = true,
     onAction: (() -> Unit)? = null
 ) {
     AceCard {
@@ -304,7 +333,12 @@ private fun PillarCard(
             }
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = onAction, shape = RoundedCornerShape(10.dp)) {
+                OutlinedButton(
+                    onClick = onAction,
+                    enabled = actionEnabled,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("onboarding_notif_permission_button")
+                ) {
                     Text(actionLabel)
                 }
             }

@@ -24,15 +24,17 @@ object AceConfigCodec {
 
     private const val ACEI2_PREFIX = "ACEI2:"
     private const val MIN_LEGACY_VERSION = 14
+    private const val EXPORT_CONFIG_VERSION = 15
     private const val PBKDF2_ITERATIONS = 100_000
     private const val SALT_LEN = 16
     private const val IV_LEN = 12
     private const val KEY_BITS = 256
     private const val GCM_TAG_BITS = 128
 
-    // Built-in derivation seed used only when the user exports without a password.
-    // Password-protected configs derive their AES-256 key directly from the user password.
-    private val APP_KEY_MATERIAL = "vpn.aceinjector.by.toxicdeemodder::acei2::v14".toCharArray()
+    // Built-in derivation seeds used only when exporting/importing without a user password.
+    // New exports always use ::v15; ::v14 is retained strictly so already-shared configs still open.
+    private val APP_KEY_MATERIAL_V15 = "vpn.aceinjector.by.toxicdeemodder::acei2::v15".toCharArray()
+    private val APP_KEY_MATERIAL_V14 = "vpn.aceinjector.by.toxicdeemodder::acei2::v14".toCharArray()
 
     sealed class ImportPayload {
         data class TunnelConfig(
@@ -97,7 +99,7 @@ object AceConfigCodec {
         val inner = JSONObject().apply {
             put("app", "ACE Injector Pro")
             put("format", "acei2")
-            put("version", MIN_LEGACY_VERSION)
+            put("version", EXPORT_CONFIG_VERSION)
             put("app_version_code", BuildConfig.VERSION_CODE)
             put("server_name", name.trim())
             put("tunnel_method", tunnelMethod.id)
@@ -133,7 +135,7 @@ object AceConfigCodec {
         val random = SecureRandom()
         val salt = ByteArray(SALT_LEN).also { random.nextBytes(it) }
         val iv = ByteArray(IV_LEN).also { random.nextBytes(it) }
-        val secretKey = deriveKey(if (hasPassword) password.toCharArray() else APP_KEY_MATERIAL, salt)
+        val secretKey = deriveKey(if (hasPassword) password.toCharArray() else APP_KEY_MATERIAL_V15, salt)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
         val ciphertext = cipher.doFinal(inner.toString().toByteArray(StandardCharsets.UTF_8))
@@ -166,7 +168,8 @@ object AceConfigCodec {
                 ?: return DecodeResult.Error("Invalid ACEI2 envelope JSON.")
 
             val envAppVer = env.optInt("app_version_code", 0)
-            if (envAppVer in 1 until BuildConfig.VERSION_CODE) {
+            val envFormatVer = env.optInt("v", 0)
+            if (envAppVer in 1 until MIN_LEGACY_VERSION && envFormatVer < 2) {
                 return DecodeResult.Error("This config was created with an older version of ACE Injector Pro and is no longer supported.")
             }
 
@@ -182,13 +185,12 @@ object AceConfigCodec {
                 return DecodeResult.Error("Incomplete ACEI2 encrypted payload.")
             }
 
-            val keyChars = if (requiresPassword) password!!.toCharArray() else APP_KEY_MATERIAL
-            val decrypted = runCatching {
-                val key = deriveKey(keyChars, salt)
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-                String(cipher.doFinal(ct), StandardCharsets.UTF_8)
-            }.getOrNull() ?: return DecodeResult.Error(
+            val decrypted = if (requiresPassword) {
+                decryptAesGcm(password!!.toCharArray(), salt, iv, ct)
+            } else {
+                decryptAesGcm(APP_KEY_MATERIAL_V15, salt, iv, ct)
+                    ?: decryptAesGcm(APP_KEY_MATERIAL_V14, salt, iv, ct)
+            } ?: return DecodeResult.Error(
                 if (requiresPassword) "Incorrect password for this .acei config." else "Unable to decrypt .acei config."
             )
 
@@ -244,7 +246,7 @@ object AceConfigCodec {
         }
 
         val appVer = o.optInt("app_version_code", 0)
-        if (appVer in 1 until BuildConfig.VERSION_CODE) {
+        if (appVer in 1 until MIN_LEGACY_VERSION && legacyVer < MIN_LEGACY_VERSION) {
             return DecodeResult.Error("This config was created with an older version of ACE Injector Pro and cannot be imported.")
         }
 
@@ -312,6 +314,14 @@ object AceConfigCodec {
         )
         return DecodeResult.Success(payload, msg)
     }
+
+    private fun decryptAesGcm(keyChars: CharArray, salt: ByteArray, iv: ByteArray, ct: ByteArray): String? =
+        runCatching {
+            val key = deriveKey(keyChars, salt)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(ct), StandardCharsets.UTF_8)
+        }.getOrNull()
 
     private fun deriveKey(password: CharArray, salt: ByteArray): SecretKeySpec {
         val spec = PBEKeySpec(password, salt, PBKDF2_ITERATIONS, KEY_BITS)

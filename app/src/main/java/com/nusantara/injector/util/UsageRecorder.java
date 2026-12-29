@@ -60,6 +60,7 @@ public final class UsageRecorder {
     public static synchronized void onState(Context app, String state) {
         String s = com.nusantara.mdevz.logger.SkStatus.SSH_CONECTADO;
         String stopping = com.nusantara.mdevz.logger.SkStatus.SSH_PARANDO;
+        String disconnected = com.nusantara.mdevz.logger.SkStatus.SSH_DESCONECTADO;
         if (s.equals(state) && !recording) {
             recording = true;
             rx0 = uidRx();
@@ -68,7 +69,7 @@ public final class UsageRecorder {
             app.getSharedPreferences("ace_features", Context.MODE_PRIVATE)
                     .edit().putBoolean("was_connected", true).apply();
             tick(app);
-        } else if (stopping.equals(state) && recording) {
+        } else if ((stopping.equals(state) || disconnected.equals(state)) && recording) {
             settle(app);
             recording = false;
             MAIN.removeCallbacksAndMessages(null);

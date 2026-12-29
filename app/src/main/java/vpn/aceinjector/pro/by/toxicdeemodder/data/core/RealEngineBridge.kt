@@ -208,6 +208,7 @@ object RealEngineBridge {
     }
 
     fun stopRealTunnel(context: Context) {
+        runCatching { com.nusantara.injector.util.StatsReporter.markUserStop() }
         runCatching { AceServerV2Ray.clearInMemory() }
         runCatching { TunnelManagerHelper.stopSocksHttp(context) }
         runCatching { AceV2RayBridge.stop(context) }

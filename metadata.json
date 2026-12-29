@@ -1,6 +1,0 @@
-{
-  "name": "ACE Injector Pro",
-  "description": "Multi-protocol VPN tunnel configuration, V2Ray/Xray profile manager, host checker, data usage tracker, and community companion rebuilt in Kotlin and Jetpack Compose.",
-  "requestFramePermissions": [],
-  "majorCapabilities": []
-}
