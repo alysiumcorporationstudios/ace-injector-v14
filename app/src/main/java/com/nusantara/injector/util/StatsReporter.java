@@ -115,7 +115,7 @@ public final class StatsReporter {
      * Stable, anonymous device key: a one-way SHA-256 hash of ANDROID_ID scoped
      * to this package. Cannot be reversed to the device or a person.
      */
-    private static String deviceKey(Context c) {
+    private static String deriveDeviceKey(Context c) {
         try {
             String androidId = android.provider.Settings.Secure.getString(
                     c.getContentResolver(),
@@ -226,13 +226,63 @@ public final class StatsReporter {
     // ---------------- consent / opt-out ----------------
 
     /** ON by default. Users can switch it off in Settings -> Notifications & Logs. */
+    /**
+     * Stable install identifier already used for app_stats.install_id / device_key.
+     * Reuses the stored value when present; otherwise derives the same device key
+     * without minting a second identifier.
+     */
+    public static String installId(Context c) {
+        if (c == null) return "";
+        try {
+            SharedPreferences p = prefs(c);
+            String id = p.getString(K_ID, null);
+            if (id != null && id.length() > 0) return id;
+        } catch (Throwable ignored) {
+        }
+        return deriveDeviceKey(c);
+    }
+
+    /** Same value as {@link #installId(Context)}; kept for callers that speak in device-key terms. */
+    public static String deviceKey(Context c) {
+        return installId(c);
+    }
+
+    /** SIM/network country ISO code (never IP), or empty. */
+    public static String countryCode(Context c) {
+        Context previous = appCtx;
+        if (c != null) appCtx = c.getApplicationContext();
+        try {
+            String[] cc = country();
+            return cc == null ? "" : cc[0];
+        } finally {
+            appCtx = previous;
+        }
+    }
+
+    /** English country name matching {@link #countryCode(Context)}, or empty. */
+    public static String countryName(Context c) {
+        Context previous = appCtx;
+        if (c != null) appCtx = c.getApplicationContext();
+        try {
+            String[] cc = country();
+            return cc == null ? "" : cc[1];
+        } finally {
+            appCtx = previous;
+        }
+    }
+
+    /** Network/SIM operator name used by stats, or empty. */
+    public static String carrierName(Context c) {
+        return carrierNameInternal(c);
+    }
+
     public static boolean isEnabled(Context c) {
         if (c == null) return false;
         SharedPreferences p = prefs(c);
         boolean on = p.getBoolean(K_ENABLED, true);
         if (on && p.getString(K_ID, null) == null) {
             try {
-                p.edit().putString(K_ID, deviceKey(c)).commit();
+                p.edit().putString(K_ID, deriveDeviceKey(c)).commit();
             } catch (Throwable ignored) {
             }
         }
@@ -249,7 +299,7 @@ public final class StatsReporter {
                 .putInt(K_CONSENT_VER, CONSENT_VERSION);
         if (on) {
             if (p.getString(K_ID, null) == null) {
-                e.putString(K_ID, deviceKey(ctx));
+                e.putString(K_ID, deriveDeviceKey(ctx));
             }
         } else {
             e.remove(K_ID);
@@ -644,7 +694,7 @@ public final class StatsReporter {
         return "none";
     }
 
-    private static String carrierName(Context ctx) {
+    private static String carrierNameInternal(Context ctx) {
         try {
             TelephonyManager tm = (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
             if (tm == null) return "";
@@ -748,7 +798,7 @@ public final class StatsReporter {
                 }
             }
             // Extra context on every event (no phone number, IMEI, exact location, IP, or email).
-            String carrier = carrierName(appCtx);
+            String carrier = carrierNameInternal(appCtx);
             if (!carrier.isEmpty()) props.put("carrier", carrier);
             props.put("network_type", underlyingNetworkType(appCtx));
             props.put("vpn_connected", isVpnActive());

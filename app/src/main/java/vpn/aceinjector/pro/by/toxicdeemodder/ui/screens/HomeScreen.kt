@@ -67,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -184,6 +185,49 @@ fun HomeScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        val remoteRevision by vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.revision.collectAsState()
+        val maintenance = androidx.compose.runtime.remember(remoteRevision) {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.maintenance()
+        }
+        val demoOn = androidx.compose.runtime.remember(remoteRevision) {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.isEnabled(
+                vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.FLAG_REMOTE_CONFIG_DEMO,
+                false
+            )
+        }
+        androidx.compose.runtime.LaunchedEffect(demoOn) {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.markFeatureSeen(
+                vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.FLAG_REMOTE_CONFIG_DEMO,
+                demoOn
+            )
+        }
+        if (maintenance.enabled) {
+            AceCard {
+                Text(
+                    text = "Maintenance",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AceRed,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = maintenance.message.ifBlank { "ACE Injector is undergoing maintenance." },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+        if (demoOn) {
+            AceCard {
+                Text(
+                    text = "Remote config demo",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "This card is controlled by the remote_config_demo feature flag.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
         // Top Brand Row
         Row(
             modifier = Modifier.fillMaxWidth(),

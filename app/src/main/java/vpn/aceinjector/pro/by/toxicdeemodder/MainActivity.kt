@@ -169,6 +169,13 @@ class MainActivity : ComponentActivity() {
             viewModel.requestOpenRoute(Routes.PREMIUM)
         }
         handleOAuthIntent(intent)
+        if (intent?.getBooleanExtra(
+                vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.EXTRA_INSTALL_UPDATE,
+                false
+            ) == true
+        ) {
+            vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.installReadyApk(this)
+        }
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -273,9 +280,15 @@ class MainActivity : ComponentActivity() {
                         welcomePending ||
                         state.showStatsNoticeDialog
 
+                    val walkthroughEnabled = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig
+                        .isEnabled(
+                            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.FLAG_WALKTHROUGH_TOUR,
+                            true
+                        )
                     val canAutoStartWalkthrough = !showSplash &&
                         !blockingDialogVisible &&
-                        !state.settings.walkthroughSeen
+                        !state.settings.walkthroughSeen &&
+                        walkthroughEnabled
 
                     AceAppShell(
                         state = state,
@@ -289,7 +302,16 @@ class MainActivity : ComponentActivity() {
                             UpdateRequiredDialog(
                                 info = versionInfo,
                                 checking = state.versionChecking,
-                                onUpdate = { openExternalUrl(versionInfo.downloadUrl) },
+                                onUpdate = {
+                                    viewModel.installOrStartUpdate()
+                                    val ready = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
+                                        .isUpdateReady(this@MainActivity)
+                                    val directApk = versionInfo.downloadUrl.contains(".apk", ignoreCase = true) ||
+                                        versionInfo.apkSha256.isNotBlank()
+                                    if (!ready && !directApk) {
+                                        openExternalUrl(versionInfo.downloadUrl)
+                                    }
+                                },
                                 onRetry = { viewModel.checkForAppUpdate(manual = true) },
                                 onDismiss = null
                             )
@@ -297,7 +319,16 @@ class MainActivity : ComponentActivity() {
                             UpdateRequiredDialog(
                                 info = versionInfo,
                                 checking = state.versionChecking,
-                                onUpdate = { openExternalUrl(versionInfo.downloadUrl) },
+                                onUpdate = {
+                                    viewModel.installOrStartUpdate()
+                                    val ready = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
+                                        .isUpdateReady(this@MainActivity)
+                                    val directApk = versionInfo.downloadUrl.contains(".apk", ignoreCase = true) ||
+                                        versionInfo.apkSha256.isNotBlank()
+                                    if (!ready && !directApk) {
+                                        openExternalUrl(versionInfo.downloadUrl)
+                                    }
+                                },
                                 onRetry = { viewModel.checkForAppUpdate(manual = true) },
                                 onDismiss = { viewModel.dismissOptionalUpdate() }
                             )
@@ -423,6 +454,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleOAuthIntent(intent)
+        if (intent.getBooleanExtra(
+                vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.EXTRA_INSTALL_UPDATE,
+                false
+            )
+        ) {
+            vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.installReadyApk(this)
+        }
     }
 
     private fun handleOAuthIntent(intent: Intent?) {
@@ -861,6 +899,14 @@ private fun AceAppShell(
                 }
             }
 
+            LaunchedEffect(walkthroughController.isActive) {
+                if (walkthroughController.isActive) {
+                    vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.markFeatureSeen(
+                        vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.FLAG_WALKTHROUGH_TOUR,
+                        true
+                    )
+                }
+            }
             WalkthroughOverlay(
                 controller = walkthroughController,
                 onComplete = {

@@ -368,6 +368,19 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
                         updateDismissedOptional = if (manual) false else it.updateDismissedOptional
                     )
                 }
+                if (info.updateAvailable) {
+                    vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater.enqueueDownload(
+                        context = getApplication(),
+                        versionCode = info.versionCode,
+                        downloadUrl = info.downloadUrl,
+                        sha256 = info.apkSha256,
+                        sizeBytes = info.apkSizeBytes,
+                        versionName = info.latestVersion,
+                        title = info.title,
+                        message = info.releaseNotes.ifBlank { info.message },
+                        force = info.updateBlocked
+                    )
+                }
                 if (manual) {
                     emitToast(statusMsg)
                 } else if (info.updateBlocked) {
@@ -394,6 +407,33 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissOptionalUpdate() {
         _state.update { it.copy(updateDismissedOptional = true) }
+    }
+
+    fun installOrStartUpdate() {
+        val ctx = getApplication<Application>()
+        val updater = vpn.aceinjector.pro.by.toxicdeemodder.update.AppUpdater
+        if (updater.isUpdateReady(ctx)) {
+            val launched = updater.installReadyApk(ctx)
+            if (!launched) {
+                emitToast("Allow ACE Injector to install updates, then tap Install again.")
+            }
+            return
+        }
+        val info = _state.value.versionInfo
+        if (info != null && info.updateAvailable) {
+            updater.enqueueDownload(
+                context = ctx,
+                versionCode = info.versionCode,
+                downloadUrl = info.downloadUrl,
+                sha256 = info.apkSha256,
+                sizeBytes = info.apkSizeBytes,
+                versionName = info.latestVersion,
+                title = info.title,
+                message = info.releaseNotes.ifBlank { info.message },
+                force = info.updateBlocked
+            )
+            emitToast("Downloading update in the background…")
+        }
     }
 
     fun markWalkthroughSeen() {
@@ -715,14 +755,15 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             activity = activity,
             onRewardEarned = {
                 val ctx = getApplication<Application>()
-                ConnectionTimeManager.addHour(ctx) // +1 hour (60 minutes)
+                val rewardMinutes = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.rewardMinutes()
+                ConnectionTimeManager.addMinutes(ctx, rewardMinutes)
                 val next = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
                 prefs.update { putLong("remaining_free_ms", next) }
                 warned5 = false
                 warned2 = false
                 syncPrefsState()
-                addLog(LogLevel.SUCCESS, "Rewarded video completed: +1 hour added")
-                emitToast("+1 hour of free VPN time added!")
+                addLog(LogLevel.SUCCESS, "Rewarded video completed: +$rewardMinutes minutes added")
+                emitToast("+$rewardMinutes minutes of free VPN time added!")
             },
             onAdClosed = {
                 triggerRewardedCooldown()
@@ -744,20 +785,21 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
             emitToast("Free time claim is on cooldown. Please try again later.")
             return
         }
-        ConnectionTimeManager.addMinutes(ctx, UnityAdsManager.FALLBACK_REWARD_MINUTES)
+        val fallbackMinutes = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.fallbackClaimMinutes()
+        ConnectionTimeManager.addMinutes(ctx, fallbackMinutes)
         val next = ConnectionTimeManager.remaining(ctx).coerceAtLeast(0L)
         prefs.update { putLong("remaining_free_ms", next) }
         UnityAdsManager.recordFallbackTimeClaim(ctx)
         com.nusantara.injector.util.StatsReporter.trackFreeTimeClaimed(
             UnityAdsManager.PLACEMENT_REWARDED,
-            UnityAdsManager.FALLBACK_REWARD_MINUTES,
+            fallbackMinutes,
             "ads_unavailable"
         )
         warned5 = false
         warned2 = false
         syncPrefsState()
-        addLog(LogLevel.SUCCESS, "Fallback free time claimed: +30 minutes added")
-        emitToast("+30 minutes of free VPN time added!")
+        addLog(LogLevel.SUCCESS, "Fallback free time claimed: +$fallbackMinutes minutes added")
+        emitToast("+$fallbackMinutes minutes of free VPN time added!")
     }
 
     fun dismissAdsUnavailableDialog() {
@@ -912,6 +954,13 @@ class AceViewModel(application: Application) : AndroidViewModel(application) {
         }
         PremiumEntitlementManager.checkAndEnforce(ctx)
         syncPrefsState()
+        val maintenance = vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.maintenance()
+        if (maintenance.enabled && maintenance.blockConnect) {
+            val msg = maintenance.message.ifBlank { "ACE Injector is under maintenance. Please try again later." }
+            emitToast(msg)
+            addLog(LogLevel.WARNING, "Connect blocked: maintenance")
+            return
+        }
         if (!canConnect()) {
             emitToast("Free connection time finished. Go unlimited with ACE Premium.")
             addLog(LogLevel.WARNING, "Connect blocked: free time limit reached")

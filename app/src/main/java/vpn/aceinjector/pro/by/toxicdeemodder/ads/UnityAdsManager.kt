@@ -633,7 +633,10 @@ object UnityAdsManager {
         val p = v15Prefs(context)
         val savedDay = p.getString(FALLBACK_DAY_KEY, "")
         val used = if (savedDay == todayKey()) p.getInt(FALLBACK_CLAIMS_TODAY_KEY, 0) else 0
-        return (FALLBACK_MAX_CLAIMS_PER_DAY - used).coerceAtLeast(0)
+        val maxPerDay = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.fallbackMaxPerDay()
+        }.getOrDefault(FALLBACK_MAX_CLAIMS_PER_DAY)
+        return (maxPerDay - used).coerceAtLeast(0)
     }
 
     fun fallbackCooldownRemainingMs(context: Context): Long {
@@ -641,7 +644,10 @@ object UnityAdsManager {
         val last = p.getLong(FALLBACK_LAST_CLAIM_KEY, 0L)
         if (last <= 0L) return 0L
         val elapsed = clockMs() - last
-        return (FALLBACK_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+        val cooldownMs = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.fallbackCooldownMs()
+        }.getOrDefault(FALLBACK_COOLDOWN_MS)
+        return (cooldownMs - elapsed).coerceAtLeast(0L)
     }
 
     fun canClaimFallbackTime(context: Context): Boolean =
@@ -808,10 +814,26 @@ object UnityAdsManager {
             return
         }
 
-        if (STARTIO_APP_ID.isBlank()) {
-            Log.w(TAG, "STARTIO_APP_ID is blank; initializing Unity Ads fallback")
-            ensureUnityFallbackInitialized(appCtx, onEvent)
+        val startIoOn = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.startIoEnabled()
+        }.getOrDefault(true)
+        val unityOn = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.unityEnabled()
+        }.getOrDefault(true)
+        val order = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.adNetworkOrder()
+        }.getOrDefault(listOf("startio", "unity"))
+        val preferUnityFirst = order.firstOrNull() == "unity"
+
+        if (!startIoOn || STARTIO_APP_ID.isBlank()) {
+            Log.w(TAG, "Start.io disabled or app id blank; initializing Unity Ads fallback")
+            if (unityOn) {
+                ensureUnityFallbackInitialized(appCtx, onEvent)
+            }
             return
+        }
+        if (preferUnityFirst && unityOn) {
+            ensureUnityFallbackInitialized(appCtx, onEvent)
         }
 
         val initStuck = current.initializing && (now - initStartedMs >= INIT_TIMEOUT_MS)
@@ -903,7 +925,12 @@ object UnityAdsManager {
             )
         }
         Log.w(TAG, "Start.io init failed (attempt $nextRetry): $detail")
-        lastContextRef?.get()?.let { ensureUnityFallbackInitialized(it, onEvent) }
+        val unityOn = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.unityEnabled()
+        }.getOrDefault(true)
+        if (unityOn) {
+            lastContextRef?.get()?.let { ensureUnityFallbackInitialized(it, onEvent) }
+        }
         if (nextRetry <= MAX_AUTO_RETRIES) {
             mainHandler.removeCallbacks(initRetryRunnable)
             mainHandler.postDelayed(initRetryRunnable, RETRY_DELAY_MS)
@@ -913,6 +940,10 @@ object UnityAdsManager {
     fun ensureUnityFallbackInitialized(context: Context, onEvent: (String) -> Unit = {}) {
         val appCtx = context.applicationContext
         if (isPremiumUser(appCtx)) return
+        val unityOn = runCatching {
+            vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.unityEnabled()
+        }.getOrDefault(true)
+        if (!unityOn) return
         if (_state.value.unityFallbackInitialized || backend.isUnityFallbackInitialized()) {
             _state.update { it.copy(initialized = true, unityFallbackInitialized = true) }
             return

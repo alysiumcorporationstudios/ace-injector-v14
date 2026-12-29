@@ -38,7 +38,7 @@ public final class ConnectionTimeManager {
     /** Settles elapsed time and returns what is left (Long.MAX_VALUE for premium). */
     public static synchronized long remaining(Context c) {
         if (AccountManager.isPremium(c)) return Long.MAX_VALUE;
-        long left = p(c).getLong(REMAINING, FREE_LIMIT_MS), start = p(c).getLong(STARTED, 0L);
+        long left = p(c).getLong(REMAINING, freeLimitMs()), start = p(c).getLong(STARTED, 0L);
         if (start > 0) {
             left = Math.max(0L, left - (System.currentTimeMillis() - start));
             p(c).edit().putLong(REMAINING, left).putLong(STARTED, System.currentTimeMillis()).apply();
@@ -128,7 +128,23 @@ public final class ConnectionTimeManager {
      * The caller guarantees a reward ad was actually watched.
      */
     public static synchronized void addHour(Context c) {
-        addMinutes(c, 60);
+        addMinutes(c, rewardMinutes());
+    }
+
+    private static long freeLimitMs() {
+        try {
+            return vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.freeStartMs();
+        } catch (Throwable ignored) {
+            return FREE_LIMIT_MS;
+        }
+    }
+
+    private static int rewardMinutes() {
+        try {
+            return vpn.aceinjector.pro.by.toxicdeemodder.data.remote.RemoteConfig.rewardMinutes();
+        } catch (Throwable ignored) {
+            return 60;
+        }
     }
 
     /**
@@ -138,7 +154,7 @@ public final class ConnectionTimeManager {
     public static synchronized void addMinutes(Context c, int minutes) {
         if (AccountManager.isPremium(c) || minutes <= 0) return;
         // settle without checkWarnings: crediting time must not fire a low-time alert
-        long left = p(c).getLong(REMAINING, FREE_LIMIT_MS), start = p(c).getLong(STARTED, 0L);
+        long left = p(c).getLong(REMAINING, freeLimitMs()), start = p(c).getLong(STARTED, 0L);
         if (start > 0) {
             left = Math.max(0L, left - (System.currentTimeMillis() - start));
         }
